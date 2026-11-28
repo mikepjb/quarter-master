@@ -1,0 +1,8 @@
+.zig-cache/
+zig-out/
+zig/LICENSE
+zig/README.md
+zig/cache/
+zig/doc/
+zig/lib/
+zig/zig
