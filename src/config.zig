@@ -2,7 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 
 const Key = enum {
-    state_file,
+    schedule_file,
     start_hour,
     end_hour,
     separator,
@@ -18,7 +18,7 @@ pub const Separator = enum {
 };
 
 pub const Config = struct {
-    state_file: []const u8 = "",
+    schedule_file: []const u8 = "",
     start_hour: usize = 4,
     end_hour: usize = 21,
     separator: Separator = .dotted,
@@ -34,7 +34,7 @@ pub fn load(allocator: std.mem.Allocator, io: Io, home: ?[]const u8) !Config {
         }
     }
     // TODO again feels sub-optimal
-    return .{ .state_file = try allocator.dupe(u8, "state.json") };
+    return .{ .schedule_file = try allocator.dupe(u8, "schedule.json") };
 }
 
 fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Config {
@@ -68,7 +68,7 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Co
         if (start > end) return error.InvalidHours;
 
         config.separator = std.meta.stringToEnum(Separator, values[3] orelse "dotted") orelse return error.InvalidSeparator;
-        config.state_file = try expand(allocator, values[0] orelse "state.json", home);
+        config.schedule_file = try expand(allocator, values[0] orelse "schedule.json", home);
         config.start_hour = start;
         config.end_hour = end;
 
@@ -78,7 +78,8 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Co
 }
 
 fn read(allocator: std.mem.Allocator, io: Io, path: []const u8) !?[]u8 {
-    return Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024)) catch |err| switch (err) {
+    const dir = Io.Dir.cwd();
+    return dir.readFileAlloc(io, path, allocator, .limited(16 * 1024)) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };
