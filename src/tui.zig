@@ -158,7 +158,9 @@ fn readByte(io: Io, timed: bool) !?u8 {
         const result = try posix.poll(&fds, 50);
         if (result == 0) return null;
     }
+
     var byte: [1]u8 = undefined;
+
     while (true) {
         const count = Io.File.stdin().readStreaming(io, &.{&byte}) catch |err| switch (err) {
             error.EndOfStream => return null,
@@ -167,12 +169,35 @@ fn readByte(io: Io, timed: bool) !?u8 {
         if (count != 0) return byte[0];
     }
 }
+
+fn drawGrid(writer: *Io.Writer, view_state: State, schedule_state: schedule.Schedule, config: *const Config) !void {
+    // unused for now
+    _ = view_state;
+    _ = schedule_state;
+    _ = config;
+
+    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
+}
+
 fn draw(writer: *Io.Writer, view_state: State, schedule_state: schedule.Schedule, config: *const Config) !void {
+    // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
+
+    // Printing debug info, should move to a key press probably with a 'q' to
+    // return kinda thing.
     try writer.print("view: {any}\n", .{view_state});
     try writer.print("config: {any}\n", .{config.*});
     try writer.print("schedule actions: {any}\n", .{schedule_state.actions()});
     try writer.print("schedule blocks: {any}\n", .{schedule_state.blocks()});
+
+    try drawGrid(writer, view_state, schedule_state, config);
 }
 
 // need a function to draw the UI
