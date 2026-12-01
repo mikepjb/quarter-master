@@ -8,14 +8,16 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     // const args = try init.minimal.args.toSlice(allocator);
     const config = try quarter_master.config.load(allocator, io, init.environ_map.get("HOME"));
-    const schedule = try quarter_master.schedule.load(allocator, io, config.schedule_file);
+    // const schedule = try quarter_master.schedule.load(allocator, io, config.schedule_file);
 
+    return quarter_master.tui.run(allocator, io, &config);
     // TODO draw initial TUI
     // also needs to setup raw mode with exit recovery
     //
     // listen to input separately
 
-    std.debug.print("config: {any}\n", .{config});
-    std.debug.print("schedule actions: {any}\n", .{schedule.actions()});
-    std.debug.print("schedule blocks: {any}\n", .{schedule.blocks()});
+    // TODO re-enable with debug flag
+    // std.debug.print("config: {any}\n", .{config});
+    // std.debug.print("schedule actions: {any}\n", .{schedule.actions()});
+    // std.debug.print("schedule blocks: {any}\n", .{schedule.blocks()});
 }

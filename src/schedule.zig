@@ -37,7 +37,7 @@ const TimeBlock = struct {
     type: []const u8 = "work",
 };
 
-const Schedule = struct {
+pub const Schedule = struct {
     actions_buffer: [actions_amount_max]Action = undefined,
     actions_count: u64 = 0,
 
@@ -91,7 +91,7 @@ const Time = struct {
 };
 
 const DateTime = struct {
-    date: Date,
+    date: []const u8,   // "YYYY-mm-dd" format
     minute_of_day: u16, // 0–1439, counted from midnight
 };
 
