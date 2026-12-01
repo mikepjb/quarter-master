@@ -213,14 +213,26 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: 
     const today = date.text(try date.today(io));
 
     try writer.print("{s}\n", .{today});
-    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
+    try writer.print("┌────┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
+    try writer.print("│0400│                   │                   │                   │                   │\n", .{});
+    try writer.print("│0600│                   │                   │                   │                   │\n", .{});
+    try writer.print("│0700│                   │                   │                   │                   │\n", .{});
+    try writer.print("│0800│                   │                   │                   │                   │\n", .{});
+    try writer.print("│0900│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1000│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1100│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1200│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1300│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1400│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1500│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1600│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1700│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1800│                   │                   │                   │                   │\n", .{});
+    try writer.print("│1900│                   │                   │                   │                   │\n", .{});
+    try writer.print("│2000│                   │                   │                   │                   │\n", .{});
+    try writer.print("│2100│                   │                   │                   │                   │\n", .{});
+    try writer.print("└────┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\n", .{});
+// ┌┐┘└─├┤┼┬┴
 
     // TODO not actually the grid anymore, let's extract!
     try writer.print("\n", .{});
@@ -232,11 +244,3 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: 
     try writer.print("Unscheduled Tasks\n", .{});
     try writer.print("example: study concurrency control mechanisms in postgresql", .{});
 }
-
-// need a function to draw the UI
-// pub fn draw
-
-// and draw the time grid itself
-// pub fn draw_grid
-
-// do we just re-draw the whole grid on update?
