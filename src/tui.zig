@@ -185,7 +185,7 @@ fn readByte(io: Io, timed: bool) !?u8 {
     }
 }
 
-fn draw(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
@@ -197,7 +197,7 @@ fn draw(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: sche
     }
 }
 
-fn drawDebugInfo(writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
     try writer.print("view: {any}\n", .{view_state});
     try writer.print("config: {any}\n", .{config.*});
     try writer.print("schedule actions: {any}\n", .{schedule_state.actions()});
@@ -205,7 +205,11 @@ fn drawDebugInfo(writer: *Io.Writer, view_state: *State, schedule_state: schedul
     try writer.print("\n\nPress C-c to return", .{});
 }
 
-fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn row(writer: *Io.Writer, hour: u64) !void {
+    try writer.print("│{d:0>2}│                   │                   │                   │                   │\n", .{ hour });
+}
+
+fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
     // unused for now
     _ = view_state;
     _ = schedule_state;
@@ -214,7 +218,7 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: 
 
     try writer.print("{s}\n\n", .{today});
     try writer.print("┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
-    try writer.print("│04│                   │                   │                   │                   │\n", .{});
+    try row(writer, 4);
     try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
     try writer.print("│05│                   │                   │                   │                   │\n", .{});
     try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});

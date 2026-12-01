@@ -26,3 +26,8 @@ zig build # where it will compile to ./zig-out/bin/qm
   without opening the TUI.
 - (planned) we also want to compile this project to WASM and provide a simple
   interface to potentially use Quarter Master in a PWA/mobile web app.
+
+## Potential Improvements
+
+- Drawing functions could be functional, build and return a string.
+    - Makes it easier to test the draw functions given a particular state.
