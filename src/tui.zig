@@ -17,6 +17,13 @@ const Key = union(enum) {
     ignored, // pass-through for keys we don't care about
 };
 
+const Action = enum {
+    none,
+    quit,
+    move_up,
+    move_down
+};
+
 const State = struct {
     cursor_grid_position: u32 = 0,
     day_view_current: u32,
@@ -68,29 +75,44 @@ fn eventLoop(io: Io, view_state: State, schedule_state: schedule.Schedule, confi
         try draw(&output.interface, view_state, schedule_state, config);
         try output.interface.flush();
 
-        const code = try readKey(io) orelse return;
-        if (action(view_state, schedule_state, code)) return;
+        const key = try readKey(io) orelse return;
+        const intent = actionForKey(view_state, schedule_state, key);
+
+        if (intent == .quit) return;
+
+        performAction(view_state, schedule_state, intent);
     }
 }
 
-fn action(view_state: State, schedule_state: schedule.Schedule, code: Key) bool {
+fn performAction(view_state: State, schedule_state: schedule.Schedule, intent: Action) void {
     _ = view_state;
     _ = schedule_state;
 
-    return switch (code) {
-        .up => {
-            // move selection up
-            return false;
+    switch (intent) {
+        .move_up => {
+            // modify view_state
         },
+        .move_down => {
+            // modify view_state
+        },
+        .none => {},
+        .quit => unreachable,
+    }
+}
+
+fn actionForKey(view_state: State, schedule_state: schedule.Schedule, key: Key) Action {
+    _ = view_state;
+    _ = schedule_state;
+
+    return switch (key) {
+        .up => .move_up,
+        .down => .move_down,
         .byte => |byte| switch (byte) {
-            'q' => true,
-            'k' => {
-                // move selection up eventually
-                return false;
-            },
-            else => true,
+            'q' => .quit,
+            'k' => .move_up,
+            else => .none,
         },
-        else => false
+        else => .none
     };
 }
 
