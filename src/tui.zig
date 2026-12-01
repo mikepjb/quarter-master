@@ -21,12 +21,20 @@ const Action = enum {
     none,
     quit,
     move_up,
-    move_down
+    move_down,
+    view_default,
+    view_debug,
+};
+
+const View = enum {
+    default, // the main grid + unscheduled tasks view
+    debug, // prints debug info
 };
 
 const State = struct {
     cursor_grid_position: u32 = 0,
     day_view_current: u32,
+    view_current: View = .default,
 
     fn init(io: std.Io) !State {
         return .{
@@ -36,7 +44,7 @@ const State = struct {
 };
 
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
-    const view_state = try State.init(io);
+    var view_state = try State.init(io);
     const schedule_state = try schedule.load(allocator, io, config.schedule_file);
 
     const tty = posix.STDIN_FILENO;
@@ -52,7 +60,7 @@ pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     posix.tcsetattr(tty, .NOW, mode) catch return error.CannotSetTty;
     defer restoreTerminal(io, tty, saved);
 
-    try eventLoop(io, view_state, schedule_state, config);
+    try eventLoop(io, &view_state, schedule_state, config);
 }
 
 fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
@@ -67,12 +75,12 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     output.interface.flush() catch {};
 }
 
-fn eventLoop(io: Io, view_state: State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn eventLoop(io: Io, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
     while (true) {
         var buffer: [4096]u8 = undefined;
         var output = Io.File.stdout().writer(io, &buffer);
 
-        try draw(&output.interface, view_state, schedule_state, config);
+        try draw(io, &output.interface, view_state, schedule_state, config);
         try output.interface.flush();
 
         const key = try readKey(io) orelse return;
@@ -84,8 +92,7 @@ fn eventLoop(io: Io, view_state: State, schedule_state: schedule.Schedule, confi
     }
 }
 
-fn performAction(view_state: State, schedule_state: schedule.Schedule, intent: Action) void {
-    _ = view_state;
+fn performAction(view_state: *State, schedule_state: schedule.Schedule, intent: Action) void {
     _ = schedule_state;
 
     switch (intent) {
@@ -95,12 +102,18 @@ fn performAction(view_state: State, schedule_state: schedule.Schedule, intent: A
         .move_down => {
             // modify view_state
         },
+        .view_debug => {
+            view_state.view_current = .debug;
+        },
+        .view_default => {
+            view_state.view_current = .default;
+        },
         .none => {},
         .quit => unreachable,
     }
 }
 
-fn actionForKey(view_state: State, schedule_state: schedule.Schedule, key: Key) Action {
+fn actionForKey(view_state: *State, schedule_state: schedule.Schedule, key: Key) Action {
     _ = view_state;
     _ = schedule_state;
 
@@ -109,6 +122,8 @@ fn actionForKey(view_state: State, schedule_state: schedule.Schedule, key: Key) 
         .down => .move_down,
         .byte => |byte| switch (byte) {
             'q' => .quit,
+            'h' => .view_debug,
+            'g' => .view_default, // TODO temp mappings, Ctrl-c return
             'k' => .move_up,
             else => .none,
         },
@@ -170,34 +185,52 @@ fn readByte(io: Io, timed: bool) !?u8 {
     }
 }
 
-fn drawGrid(writer: *Io.Writer, view_state: State, schedule_state: schedule.Schedule, config: *const Config) !void {
-    // unused for now
-    _ = view_state;
-    _ = schedule_state;
-    _ = config;
-
-    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("|                   |                   |                   |                   |\n", .{});
-    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
-}
-
-fn draw(writer: *Io.Writer, view_state: State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn draw(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
-    // Printing debug info, should move to a key press probably with a 'q' to
-    // return kinda thing.
+    // TODO should really be a switch statement
+    if (view_state.view_current != .default) {
+        try drawDebugInfo(writer, view_state, schedule_state, config);
+    } else {
+        try drawGrid(io, writer, view_state, schedule_state, config);
+    }
+}
+
+fn drawDebugInfo(writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
     try writer.print("view: {any}\n", .{view_state});
     try writer.print("config: {any}\n", .{config.*});
     try writer.print("schedule actions: {any}\n", .{schedule_state.actions()});
     try writer.print("schedule blocks: {any}\n", .{schedule_state.blocks()});
+    try writer.print("\n\nPress C-c to return", .{});
+}
 
-    try drawGrid(writer, view_state, schedule_state, config);
+fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
+    // unused for now
+    _ = view_state;
+    _ = schedule_state;
+    _ = config;
+    const today = date.text(try date.today(io));
+
+    try writer.print("{s}\n", .{today});
+    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("|                   |                   |                   |                   |\n", .{});
+    try writer.print("+-------------------+-------------------+-------------------+-------------------+\n", .{});
+
+    // TODO not actually the grid anymore, let's extract!
+    try writer.print("\n", .{});
+
+    try writer.print("─────────────────────────────────────────────────────────────────────────────────\n", .{});
+
+    try writer.print("\n", .{});
+
+    try writer.print("Unscheduled Tasks\n", .{});
+    try writer.print("example: study concurrency control mechanisms in postgresql", .{});
 }
 
 // need a function to draw the UI
