@@ -11,13 +11,4 @@ pub fn main(init: std.process.Init) !void {
     // const schedule = try quarter_master.schedule.load(allocator, io, config.schedule_file);
 
     return quarter_master.tui.run(allocator, io, &config);
-    // TODO draw initial TUI
-    // also needs to setup raw mode with exit recovery
-    //
-    // listen to input separately
-
-    // TODO re-enable with debug flag
-    // std.debug.print("config: {any}\n", .{config});
-    // std.debug.print("schedule actions: {any}\n", .{schedule.actions()});
-    // std.debug.print("schedule blocks: {any}\n", .{schedule.blocks()});
 }
