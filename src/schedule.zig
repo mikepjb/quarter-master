@@ -86,13 +86,11 @@ const Date = struct {
     day: u8,
 };
 
-const Time = struct {
-    minute_of_day: u16,
-};
+const Time = [4]u8;
 
 const DateTime = struct {
     date: []const u8,   // "YYYY-mm-dd" format
-    minute_of_day: u16, // 0–1439, counted from midnight
+    time: Time,
 };
 
 // N.B end can be before start for recurring events that start on the previous
