@@ -43,6 +43,18 @@ const State = struct {
     }
 };
 
+const CellStyle = enum {
+    Empty,
+    Action,
+    Block,
+    Selected,
+};
+
+const Cell = struct {
+    label: []const u8,
+    style: CellStyle,
+};
+
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     var view_state = try State.init(io);
     const schedule_state = try schedule.load(allocator, io, config.schedule_file);
@@ -127,7 +139,7 @@ fn actionForKey(view_state: *State, schedule_state: schedule.Schedule, key: Key)
             'k' => .move_up,
             else => .none,
         },
-        else => .none
+        else => .none,
     };
 }
 
@@ -135,8 +147,7 @@ fn readKey(io: Io) !?Key {
     const first = try readByte(io, false) orelse return null;
     if (first != 0x1b) return .{ .byte = first };
 
-    const second = try readByte(io, true)
-        orelse return .{ .byte = 0x1b };
+    const second = try readByte(io, true) orelse return .{ .byte = 0x1b };
 
     if (second == 0x11 or second == 0x03) return .{ .byte = second };
     if (second != '[' and second != 'O') return .ignored;
@@ -158,7 +169,7 @@ fn decodeSequence(sequence: []const u8) Key {
     if (std.mem.eql(u8, sequence, "3~")) return .delete;
     if (sequence.len != 1) return .ignored;
 
-    return switch(sequence[0]) {
+    return switch (sequence[0]) {
         'A' => .up,
         'B' => .down,
         'C' => .right,
@@ -205,8 +216,32 @@ fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: s
     try writer.print("\n\nPress C-c to return", .{});
 }
 
-fn row(writer: *Io.Writer, hour: u64) !void {
-    try writer.print("│{d:0>2}│                   │                   │                   │                   │\n", .{ hour });
+const cell_width = 17;
+
+fn row(writer: *Io.Writer, hour: u64, cells: [4]Cell) !void {
+    try writer.print("│{d:0>2}│", .{hour});
+
+    for (cells) |c| {
+        try printCell(writer, c.label, cell_width, c.style);
+        try writer.print("│", .{});
+    }
+
+    try writer.print("\n", .{});
+}
+
+fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: CellStyle) !void {
+    const style_code = switch (style) {
+        // TODO extract to term.zig something like this for escape codes by
+        // name?
+       .Action => "\x1b[0m",
+       .Block => "\x1b[2m",
+       .Selected => "\x1b[7m",
+       .Empty => "\x1b[0m",
+    };
+
+    const reset = "\x1b[0m";
+
+    try writer.print(" {0s}{1s:<[2]}{3s} ", .{ style_code, label, width, reset });
 }
 
 fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
@@ -218,7 +253,7 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_s
 
     try writer.print("{s}\n\n", .{today});
     try writer.print("┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
-    try row(writer, 4);
+    try row(writer, 4, .{ .{ .label = "work-block", .style = .Block }, .{ .label = "work-block", .style = .Block }, .{ .label = "review PR", .style = .Action }, .{ .label = "", .style = .Empty } });
     try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
     try writer.print("│05│                   │                   │                   │                   │\n", .{});
     try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
@@ -254,7 +289,7 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_s
     try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
     try writer.print("│21│                   │                   │                   │                   │\n", .{});
     try writer.print("└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\n", .{});
-// ┌┐┘└─├┤┼┬┴
+    // ┌┐┘└─├┤┼┬┴
 
     // TODO not actually the grid anymore, let's extract!
     try writer.print("\n", .{});

@@ -31,3 +31,5 @@ zig build # where it will compile to ./zig-out/bin/qm
 
 - Drawing functions could be functional, build and return a string.
     - Makes it easier to test the draw functions given a particular state.
+- Day of the week for blocks so i.e mon/fri is family not travel.
+- React on terminal window resize/scroll.
