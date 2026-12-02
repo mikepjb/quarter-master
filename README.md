@@ -33,3 +33,5 @@ zig build # where it will compile to ./zig-out/bin/qm
     - Makes it easier to test the draw functions given a particular state.
 - Day of the week for blocks so i.e mon/fri is family not travel.
 - React on terminal window resize/scroll.
+- (vim enhancement) auto-grep for TODOs keybinding, fail over 12? dirty dozen
+  error lol

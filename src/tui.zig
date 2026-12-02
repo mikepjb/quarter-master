@@ -5,6 +5,11 @@ const Io = std.Io;
 const date = @import("date.zig");
 const Config = @import("config.zig").Config;
 const schedule = @import("schedule.zig");
+const grid = @import("grid.zig");
+
+// TODO tidy up with overall state import, public interface needs restricting.
+const View = @import("state.zig").View;
+const State = @import("state.zig").State;
 
 const Key = union(enum) {
     byte: u8,
@@ -24,35 +29,6 @@ const Action = enum {
     move_down,
     view_default,
     view_debug,
-};
-
-const View = enum {
-    default, // the main grid + unscheduled tasks view
-    debug, // prints debug info
-};
-
-const State = struct {
-    cursor_grid_position: u32 = 0,
-    day_view_current: u32,
-    view_current: View = .default,
-
-    fn init(io: std.Io) !State {
-        return .{
-            .day_view_current = try date.today(io),
-        };
-    }
-};
-
-const CellStyle = enum {
-    Empty,
-    Action,
-    Block,
-    Selected,
-};
-
-const Cell = struct {
-    label: []const u8,
-    style: CellStyle,
 };
 
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
@@ -218,7 +194,7 @@ fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: s
 
 const cell_width = 17;
 
-fn row(writer: *Io.Writer, hour: u64, cells: [4]Cell) !void {
+fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell) !void {
     try writer.print("│{d:0>2}│", .{hour});
 
     for (cells) |c| {
@@ -229,7 +205,7 @@ fn row(writer: *Io.Writer, hour: u64, cells: [4]Cell) !void {
     try writer.print("\n", .{});
 }
 
-fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: CellStyle) !void {
+fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: grid.CellStyle) !void {
     const style_code = switch (style) {
         // TODO extract to term.zig something like this for escape codes by
         // name?
