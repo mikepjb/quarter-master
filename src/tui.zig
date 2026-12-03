@@ -160,11 +160,39 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     }
 }
 
+fn timeText(total_minutes: u32) [4]u8 {
+    std.debug.assert(total_minutes < 24 * 60);
+
+    var buffer: [4]u8 = undefined;
+    _ = std.fmt.bufPrint(
+        &buffer,
+        "{d:0>2}{d:0>2}",
+        .{ total_minutes / 60, total_minutes % 60 },
+    ) catch unreachable;
+
+    return buffer;
+}
+
 fn createCursorAction(
     view_state: *const State,
     schedule_state: *schedule.Schedule,
     name: []const u8,
 ) !void {
+    const start_minutes =
+        grid.view_start_hour * 60 +
+        view_state.cursor_grid_position * 15;
+
+    const end_minutes =
+        start_minutes + view_state.entry_quarters * 15;
+
+    const remaining = grid.cell_count - view_state.cursor_grid_position;
+
+    if (view_state.entry_quarters == 0 or
+        view_state.entry_quarters > remaining)
+        return error.InvalidDuration;
+
+    const current_date = date.text(view_state.day_view_current);
+
     try schedule_state.createAction(.{
         .id = 13, // TODO should be generated and unique
         .name = name,
@@ -172,15 +200,15 @@ fn createCursorAction(
         // have a numeric prefix arg i.e 3<CR> vs just <CR>.
         .when = .{
             .start = .{
-                .date = &date.text(view_state.day_view_current),
-                .time = "0915".*,
+                .date = &current_date,
+                .time = timeText(start_minutes),
             },
             .end = .{
-                .date = &date.text(view_state.day_view_current),
-                .time = "0930".*,
+                .date = &current_date,
+                .time = timeText(end_minutes),
             },
-            },
-        });
+        },
+    });
 }
 
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {

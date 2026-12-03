@@ -21,6 +21,7 @@ pub const State = struct {
     entry_buffer: [256]u8 = undefined,
     entry_length: u16 = 0,
     entry_error: []const u8 = "",
+    entry_quarters: u32 = 1,
 
     dirty: bool = false, // whether this has been modified and in-theory does
                          // not match what is on disk.
