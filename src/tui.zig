@@ -160,6 +160,29 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     }
 }
 
+fn createCursorAction(
+    view_state: *const State,
+    schedule_state: *schedule.Schedule,
+    name: []const u8,
+) !void {
+    try schedule_state.createAction(.{
+        .id = 13, // TODO should be generated and unique
+        .name = name,
+        // TODO need to figure out from cursor position and if we
+        // have a numeric prefix arg i.e 3<CR> vs just <CR>.
+        .when = .{
+            .start = .{
+                .date = &date.text(view_state.day_view_current),
+                .time = "0915".*,
+            },
+            .end = .{
+                .date = &date.text(view_state.day_view_current),
+                .time = "0930".*,
+            },
+            },
+        });
+}
+
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
     const name = std.mem.trim(
         u8,
@@ -181,8 +204,10 @@ fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
             };
         },
         .action => {
-            view_state.entry_error = "action creation is a no-op for now";
-            return;
+            createCursorAction(view_state, schedule_state, name) catch |err| {
+                view_state.entry_error = @errorName(err);
+                return;
+            };
         },
         .none => return,
     }
