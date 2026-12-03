@@ -22,6 +22,9 @@ pub const State = struct {
     entry_length: u16 = 0,
     entry_error: []const u8 = "",
 
+    dirty: bool = false, // whether this has been modified and in-theory does
+                         // not match what is on disk.
+
 
     pub fn init(io: std.Io) !State {
         return .{

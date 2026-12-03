@@ -161,9 +161,36 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
 }
 
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
-    // TODO no-op for now
-    _ = view_state;
-    _ = schedule_state;
+    const name = std.mem.trim(
+        u8,
+        view_state.entry_buffer[0..view_state.entry_length],
+        " ",
+    );
+
+    if (name.len == 0) {
+        view_state.entry_error = "Entry a name"; // TODO this isn't really an
+                                                 // error? Display? have 2 vars?
+        return;
+    }
+
+    switch (view_state.entry_mode) {
+        .task => {
+            schedule_state.createTask(.{ .name = name}) catch |err| {
+                view_state.entry_error = @errorName(err);
+                return;
+            };
+        },
+        .action => {
+            view_state.entry_error = "action creation is a no-op for now";
+            return;
+        },
+        .none => return,
+    }
+
+    view_state.entry_mode = .none;
+    view_state.entry_length = 0;
+    view_state.entry_error = "";
+    view_state.dirty = true;
 }
 
 // handleEntryKey reads a key press and stores it in the entry_buffer until
@@ -204,7 +231,7 @@ fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: K
 
             view_state.entry_error = "";
         },
-        32...126 => { // UTF-8 input characters
+        32...126 => { // Printable ASCII
             if (view_state.entry_length == view_state.entry_buffer.len) {
                 view_state.entry_error = "Name is too long";
                 return;
@@ -390,5 +417,4 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     for (schedule_state.tasks()) |task| {
         try writer.print("{s}\n", .{task.name()});
     }
-    try writer.print("example: study concurrency control mechanisms in postgresql", .{});
 }

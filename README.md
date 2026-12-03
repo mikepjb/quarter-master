@@ -38,3 +38,5 @@ zig build # where it will compile to ./zig-out/bin/qm
 - gg + G and positional arguments for both creation of actions/schedules AND
   movement within the grid.
 - Ability to move task => action
+- task/action or input in general has no visual feedback yet, need an ex style
+  bottom row most likely
