@@ -22,8 +22,9 @@ pub const Cell = struct {
     style: CellStyle,
 };
 
-const rows = 18; // 0400-2100
-const columns = 4; // 4 quarters in an hour
+pub const rows = 18; // 0400-2100
+pub const columns = 4; // 4 quarters in an hour
+pub const cell_count = rows * columns;
 
 // TODO should probably come from config
 pub const view_start_hour = 4;
@@ -37,18 +38,13 @@ const empty_cell: Cell = .{
 
 const empty_row: [columns]Cell = @splat(empty_cell);
 
-pub fn display(day: [10]u8, view_state: state.State, schedule_state: *const schedule.Schedule) !Grid {
-    _ = day;
-    _ = view_state;
-
+pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule) !Grid {
     var grid: Grid = @splat(empty_row);
 
     // write actions
     // then write blocks placing around actions i.e next block if taken
     for (schedule_state.actions()) |*a| {
-        // TODO this string comparison fails, need to understand why and test
-        // it. Disabled for now.
-        // if (!std.mem.eql(u8, a.when.start.date, &day)) continue;
+        if (a.when.start.date != view_state.day_view_current) continue;
 
         const start_time = a.when.start.time;
         std.debug.assert(start_time.len == 4);
@@ -60,10 +56,16 @@ pub fn display(day: [10]u8, view_state: state.State, schedule_state: *const sche
             start_minute % 15 != 0)
             return error.InvalidTimeMinuteNonQuarterly;
 
-        if (start_hour < 4 or start_hour > 22) return error.InvalidTimeBeyondGrid;
+        if (start_hour < view_start_hour or
+            start_hour > view_start_hour + rows) return error.InvalidTimeBeyondGrid;
 
         grid[start_hour - view_start_hour][start_minute / 15] = .{ .label = a.name(), .style = .Action };
     }
+
+    const position = view_state.cursor_grid_position;
+    std.debug.assert(position < cell_count);
+
+    grid[position / columns][position % columns].style = .Selected;
 
     return grid;
 }
@@ -89,7 +91,7 @@ test "places an action in its quarter-hour cell" {
         .day_view_current = try @import("date.zig").parse("2026-06-03"),
     };
 
-    const result = try display("2026-06-03".*, view, events);
+    const result = try display(view, events);
 
     // 09:15 = fifth row after 04:00, second quarter.
     try std.testing.expectEqualStrings("review PR", result[5][1].label);

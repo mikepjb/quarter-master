@@ -27,6 +27,11 @@ const Action = enum {
     quit,
     move_up,
     move_down,
+    move_left,
+    move_right,
+    previous_day,
+    next_day,
+    today,
     view_default,
     view_debug,
 };
@@ -72,7 +77,7 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedul
         var buffer: [4096]u8 = undefined;
         var output = Io.File.stdout().writer(io, &buffer);
 
-        try draw(io, &output.interface, view_state, schedule_state, config);
+        try draw(&output.interface, view_state, schedule_state, config);
         try output.interface.flush();
 
         const key = try readKey(io) orelse return;
@@ -80,26 +85,46 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedul
 
         if (intent == .quit) return;
 
-        performAction(view_state, schedule_state, intent);
+        try performAction(io, view_state, schedule_state, intent);
     }
 }
 
-fn performAction(view_state: *State, schedule_state: *const schedule.Schedule, intent: Action) void {
+fn performAction(io: Io, view_state: *State, schedule_state: *const schedule.Schedule, intent: Action) !void {
     _ = schedule_state;
+
+    const position = view_state.cursor_grid_position;
+    std.debug.assert(position < grid.cell_count);
 
     switch (intent) {
         .move_up => {
-            // modify view_state
+            if (position >= grid.columns)
+                view_state.cursor_grid_position -= grid.columns;
         },
         .move_down => {
-            // modify view_state
+            if (position < grid.cell_count - grid.columns)
+                view_state.cursor_grid_position += grid.columns;
         },
-        .view_debug => {
-            view_state.view_current = .debug;
+        .move_left => {
+            if (position % grid.columns != 0)
+                view_state.cursor_grid_position -= 1;
         },
-        .view_default => {
-            view_state.view_current = .default;
+        .move_right => {
+            if (position % grid.columns < grid.columns - 1)
+                view_state.cursor_grid_position += 1;
         },
+        .previous_day => {
+            if (view_state.day_view_current > 0)
+                view_state.day_view_current -= 1;
+        },
+        .next_day => {
+            if (view_state.day_view_current < date.last_day)
+                view_state.day_view_current += 1;
+        },
+        .today => {
+            view_state.day_view_current = try date.today(io);
+        },
+        .view_debug => view_state.view_current = .debug,
+        .view_default => view_state.view_current = .default,
         .none => {},
         .quit => unreachable,
     }
@@ -110,13 +135,21 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
     _ = schedule_state;
 
     return switch (key) {
-        .up => .move_up,
+        .left => .move_left,
         .down => .move_down,
+        .up => .move_up,
+        .right => .move_right,
         .byte => |byte| switch (byte) {
             'q' => .quit,
-            'h' => .view_debug,
-            'g' => .view_default, // TODO temp mappings, Ctrl-c return
+            'h' => .move_left,
+            'j' => .move_down,
             'k' => .move_up,
+            'l' => .move_right,
+            '[' => .previous_day,
+            ']' => .next_day,
+            't' => .today,
+            'd' => .view_debug,
+            'g', 0x03 => .view_default,
             else => .none,
         },
         else => .none,
@@ -176,7 +209,7 @@ fn readByte(io: Io, timed: bool) !?u8 {
     }
 }
 
-fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
+fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
@@ -184,7 +217,7 @@ fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state
     if (view_state.view_current != .default) {
         try drawDebugInfo(writer, view_state, schedule_state, config);
     } else {
-        try drawGrid(io, writer, view_state, schedule_state, config);
+        try drawGrid(writer, view_state, schedule_state, config);
     }
 }
 
@@ -213,25 +246,26 @@ fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: grid.Cell
     const style_code = switch (style) {
         // TODO extract to term.zig something like this for escape codes by
         // name?
-       .Action => "\x1b[0m",
-       .Block => "\x1b[2m",
-       .Selected => "\x1b[7m",
-       .Empty => "\x1b[0m",
+        .Action => "\x1b[0m",
+        .Block => "\x1b[2m",
+        .Selected => "\x1b[7m",
+        .Empty => "\x1b[0m",
     };
 
     const reset = "\x1b[0m";
 
-    try writer.print(" {0s}{1s:<[2]}{3s} ", .{ style_code, label, width, reset });
+    try writer.writeAll(style_code);
+    try writer.print(" {0s:<[1]} ", .{ label, width });
+    try writer.writeAll(reset);
 }
 
-fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
+fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // unused for now
     _ = config;
     // TODO needs to change day, won't always be today
-    const today = date.text(try date.today(io));
-    const cells = try grid.display(today, view_state.*, schedule_state);
+    const cells = try grid.display(view_state.*, schedule_state);
 
-    try writer.print("{s}\n\n", .{today});
+    try writer.print("{s}\n\n", .{date.text(view_state.day_view_current)});
     try writer.print("┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
 
     // TODO is this cells, 0.. necessary? is it better than rows => cells?
@@ -239,7 +273,7 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_s
     // the loop stops when cells runs out.
     for (cells, 0..) |hour_cells, index| {
         if (index != 0) { // prints a separator before every row except the
-                          // first.
+            // first.
             try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
         }
         try row(writer, grid.view_start_hour + index, hour_cells);
@@ -256,9 +290,8 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_s
 
     try writer.print("Unscheduled Tasks\n", .{});
 
-
     for (schedule_state.tasks()) |task| {
-        try writer.print("{s}\n", .{ task.name() });
+        try writer.print("{s}\n", .{task.name()});
     }
     try writer.print("example: study concurrency control mechanisms in postgresql", .{});
 }
