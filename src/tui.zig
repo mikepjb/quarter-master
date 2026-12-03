@@ -169,13 +169,13 @@ fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
 
     if (name.len == 0) {
         view_state.entry_error = "Entry a name"; // TODO this isn't really an
-                                                 // error? Display? have 2 vars?
+        // error? Display? have 2 vars?
         return;
     }
 
     switch (view_state.entry_mode) {
         .task => {
-            schedule_state.createTask(.{ .name = name}) catch |err| {
+            schedule_state.createTask(.{ .name = name }) catch |err| {
                 view_state.entry_error = @errorName(err);
                 return;
             };
@@ -219,13 +219,15 @@ fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: K
         0x17 => { // Ctrl-W
             // remove whitespace
             while (view_state.entry_length > 0 and
-                view_state.entry_buffer[view_state.entry_length - 1] == ' ') {
+                view_state.entry_buffer[view_state.entry_length - 1] == ' ')
+            {
                 view_state.entry_length -= 1;
             }
 
             // then all non-whitespace but no more after that
             while (view_state.entry_length > 0 and
-                view_state.entry_buffer[view_state.entry_length - 1] != ' ') {
+                view_state.entry_buffer[view_state.entry_length - 1] != ' ')
+            {
                 view_state.entry_length -= 1;
             }
 
@@ -416,5 +418,20 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
 
     for (schedule_state.tasks()) |task| {
         try writer.print("{s}\n", .{task.name()});
+    }
+
+    if (view_state.entry_mode != .none) {
+        const prompt = switch (view_state.entry_mode) {
+            .task => "New task",
+            .action => "New action",
+            .none => unreachable,
+        };
+
+        // TODO should probably display an actual cursor here.
+        try writer.print("\n{s}: {s}_\n{s}\n", .{
+            prompt,
+            view_state.entry_buffer[0..view_state.entry_length],
+            view_state.entry_error,
+        });
     }
 }
