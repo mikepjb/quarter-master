@@ -41,3 +41,4 @@ zig build # where it will compile to ./zig-out/bin/qm
 - Ability to move task => action
 - task/action or input in general has no visual feedback yet, need an ex style
   bottom row most likely
+- need to extract ascii term codes to term.zig and clear up TODOs

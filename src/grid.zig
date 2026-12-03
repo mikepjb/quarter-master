@@ -13,13 +13,13 @@ pub const CellStyle = enum {
     Empty,
     Action,
     Block,
-    Selected,
 };
 
 // TODO pub for now?
 pub const Cell = struct {
     label: []const u8,
     style: CellStyle,
+    selected: bool = false,
 };
 
 pub const rows = 18; // 0400-2100
@@ -97,7 +97,7 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < cell_count);
 
-    grid[position / columns][position % columns].style = .Selected;
+    grid[position / columns][position % columns].selected = true;
 
     return grid;
 }

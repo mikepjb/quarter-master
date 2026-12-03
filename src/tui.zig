@@ -361,27 +361,30 @@ fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell) !void {
     try writer.print("│{d:0>2}│", .{hour});
 
     for (cells) |c| {
-        try printCell(writer, c.label, cell_width, c.style);
+        try printCell(writer, c, cell_width);
         try writer.print("│", .{});
     }
 
     try writer.print("\n", .{});
 }
 
-fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: grid.CellStyle) !void {
-    const style_code = switch (style) {
+fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
+    const style_code = switch (cell.style) {
         // TODO extract to term.zig something like this for escape codes by
         // name?
         .Action => "\x1b[0m",
         .Block => "\x1b[2m",
-        .Selected => "\x1b[7m",
         .Empty => "\x1b[0m",
     };
 
-    const reset = "\x1b[0m";
+    const reset = "\x1b[0m"; // TODO again extract to term.zig kinda thing
+    try writer.writeAll(reset);
+    try writer.writeAll(
+        if (cell.selected) "\x1b[36m>\x1b[0m" else " ",
+    );
 
     try writer.writeAll(style_code);
-    try writer.print(" {0s:<[1]} ", .{ label, width });
+    try writer.print("{0s:<[1]} ", .{ cell.label, width });
     try writer.writeAll(reset);
 }
 
@@ -420,6 +423,7 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
         try writer.print("{s}\n", .{task.name()});
     }
 
+    // TODO not part of the grid lol needs to be extracted
     if (view_state.entry_mode != .none) {
         const prompt = switch (view_state.entry_mode) {
             .task => "New task",
