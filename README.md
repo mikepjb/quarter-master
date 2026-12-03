@@ -35,3 +35,6 @@ zig build # where it will compile to ./zig-out/bin/qm
 - React on terminal window resize/scroll.
 - (vim enhancement) auto-grep for TODOs keybinding, fail over 12? dirty dozen
   error lol
+- gg + G and positional arguments for both creation of actions/schedules AND
+  movement within the grid.
+- Ability to move task => action

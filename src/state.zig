@@ -6,10 +6,22 @@ pub const View = enum {
     debug, // prints debug info
 };
 
+pub const EntryMode = enum {
+    none,
+    action,
+    task,
+};
+
 pub const State = struct {
     cursor_grid_position: u32 = 0,
     day_view_current: u32,
     view_current: View = .default,
+
+    entry_mode: EntryMode = .none,
+    entry_buffer: [256]u8 = undefined,
+    entry_length: u16 = 0,
+    entry_error: []const u8 = "",
+
 
     pub fn init(io: std.Io) !State {
         return .{

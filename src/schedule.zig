@@ -52,11 +52,11 @@ const TimeBlock = struct {
     type_buffer: [type_length_max]u8 = undefined,
     type_length: u16 = 0,
 
-    pub fn name(self: *const Action) []const u8 {
+    pub fn name(self: *const TimeBlock) []const u8 {
         return self.name_buffer[0..self.name_length];
     }
 
-    pub fn kind(self: *const Action) []const u8 {
+    pub fn kind(self: *const TimeBlock) []const u8 {
         return self.type_buffer[0..self.type_length];
     }
 };
@@ -146,6 +146,8 @@ pub const Schedule = struct {
         if (self.blocks_count >= self.blocks_buffer.len) return error.TooManyBlocks;
         if (input.name.len == 0) return error.InvalidName;
         if (input.name.len > blocks_name_length_max) return error.InvalidName;
+        if (input.type.len == 0) return error.InvalidType;
+        if (input.type.len > type_length_max) return error.InvalidType;
 
         const block = &self.blocks_buffer[self.blocks_count];
         block.id = input.id;

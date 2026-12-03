@@ -38,11 +38,43 @@ const empty_cell: Cell = .{
 
 const empty_row: [columns]Cell = @splat(empty_cell);
 
+fn minutes(time: [4]u8) !u32 {
+    const hour = try std.fmt.parseInt(u32, time[0..2], 10);
+    const minute = try std.fmt.parseInt(u32, time[2..4], 10);
+
+    if (hour >= 24) return error.InvalidTimeHour;
+    if (minute >= 60) return error.InvalidTimeMinute;
+    if (minute % 15 != 0) return error.InvalidTimeMinuteNonQuarterly;
+
+    return hour * 60 + minute;
+}
+
 pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule) !Grid {
     var grid: Grid = @splat(empty_row);
 
-    // write actions
-    // then write blocks placing around actions i.e next block if taken
+    for (schedule_state.blocks()) |*block| {
+        const start = try minutes(block.when.start);
+        const end = try minutes(block.when.end);
+
+        for (0..cell_count) |position| {
+            const minute: u32 = @intCast(
+                view_start_hour * 60 + position * 15,
+            );
+
+            const inside = if (start <= end)
+                minute >= start and minute < end
+            else
+                minute >= start or minute < end;
+
+            if (!inside) continue;
+
+            grid[position / columns][position % columns] = .{
+                .label = block.name(),
+                .style = .Block,
+            };
+        }
+    }
+
     for (schedule_state.actions()) |*a| {
         if (a.when.start.date != view_state.day_view_current) continue;
 
@@ -57,7 +89,7 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
             return error.InvalidTimeMinuteNonQuarterly;
 
         if (start_hour < view_start_hour or
-            start_hour > view_start_hour + rows) return error.InvalidTimeBeyondGrid;
+            start_hour >= view_start_hour + rows) continue;
 
         grid[start_hour - view_start_hour][start_minute / 15] = .{ .label = a.name(), .style = .Action };
     }

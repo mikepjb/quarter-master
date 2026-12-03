@@ -34,6 +34,15 @@ const Action = enum {
     today,
     view_default,
     view_debug,
+    begin_action,
+    begin_task,
+};
+
+const InputAction = enum {
+    none,
+    insert,
+    complete, // input completed, create task/action et cetera
+    quit, // exit input UI
 };
 
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
@@ -51,6 +60,8 @@ pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     mode.lflag.ICANON = false;
     mode.lflag.ISIG = false;
     mode.iflag.IXON = false;
+    mode.lflag.ECHO = false;
+    mode.lflag.ECHONL = false;
     mode.cc[@backingInt(posix.V.MIN)] = 1;
     mode.cc[@backingInt(posix.V.TIME)] = 0;
 
@@ -72,7 +83,7 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     output.interface.flush() catch {};
 }
 
-fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
+fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, config: *const Config) !void {
     while (true) {
         var buffer: [4096]u8 = undefined;
         var output = Io.File.stdout().writer(io, &buffer);
@@ -81,6 +92,13 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedul
         try output.interface.flush();
 
         const key = try readKey(io) orelse return;
+
+        // Avoid triggering actions when we are in entry mode.
+        if (view_state.entry_mode != .none) {
+            try handleEntryKey(view_state, schedule_state, key);
+            continue;
+        }
+
         const intent = actionForKey(view_state, schedule_state, key);
 
         if (intent == .quit) return;
@@ -89,7 +107,7 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedul
     }
 }
 
-fn performAction(io: Io, view_state: *State, schedule_state: *const schedule.Schedule, intent: Action) !void {
+fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule, intent: Action) !void {
     _ = schedule_state;
 
     const position = view_state.cursor_grid_position;
@@ -123,11 +141,88 @@ fn performAction(io: Io, view_state: *State, schedule_state: *const schedule.Sch
         .today => {
             view_state.day_view_current = try date.today(io);
         },
+        .begin_action => {
+            if (view_state.view_current != .default) return;
+            view_state.entry_mode = .action;
+            view_state.entry_length = 0;
+            view_state.entry_error = "";
+        },
+        .begin_task => {
+            if (view_state.view_current != .default) return;
+            view_state.entry_mode = .task;
+            view_state.entry_length = 0;
+            view_state.entry_error = "";
+        },
         .view_debug => view_state.view_current = .debug,
         .view_default => view_state.view_current = .default,
         .none => {},
         .quit => unreachable,
     }
+}
+
+fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
+    // TODO no-op for now
+    _ = view_state;
+    _ = schedule_state;
+}
+
+// handleEntryKey reads a key press and stores it in the entry_buffer until
+// enter is pressed at which point it will write either an action or task using
+// the current cursor location as reference.
+fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: Key) !void {
+    const byte = switch (key) {
+        .byte => |value| value,
+        else => return,
+    };
+
+    switch (byte) {
+        '\r', '\n' => {
+            try submitEntry(view_state, schedule_state);
+        },
+        0x1b, 0x03 => {
+            view_state.entry_mode = .none;
+            view_state.entry_length = 0;
+            view_state.entry_error = "";
+        },
+        8, 127 => {
+            if (view_state.entry_length > 0)
+                view_state.entry_length -= 1;
+            view_state.entry_error = "";
+        },
+        0x17 => { // Ctrl-W
+            // remove whitespace
+            while (view_state.entry_length > 0 and
+                view_state.entry_buffer[view_state.entry_length - 1] == ' ') {
+                view_state.entry_length -= 1;
+            }
+
+            // then all non-whitespace but no more after that
+            while (view_state.entry_length > 0 and
+                view_state.entry_buffer[view_state.entry_length - 1] != ' ') {
+                view_state.entry_length -= 1;
+            }
+
+            view_state.entry_error = "";
+        },
+        32...126 => { // UTF-8 input characters
+            if (view_state.entry_length == view_state.entry_buffer.len) {
+                view_state.entry_error = "Name is too long";
+                return;
+            }
+
+            view_state.entry_buffer[view_state.entry_length] = byte;
+            view_state.entry_length += 1;
+            view_state.entry_error = "";
+        },
+        else => {},
+    }
+
+    // typing as a small state machine
+    // entry
+    // escape/ctrl+c
+    // backspace
+    // printable character
+    // arrows/other controls (ignored for now) + incl. ctrl + w backward word!
 }
 
 fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, key: Key) Action {
@@ -140,6 +235,8 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
         .up => .move_up,
         .right => .move_right,
         .byte => |byte| switch (byte) {
+            '\r', '\n' => .begin_action,
+            'c' => .begin_task,
             'q' => .quit,
             'h' => .move_left,
             'j' => .move_down,
