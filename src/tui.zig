@@ -33,7 +33,11 @@ const Action = enum {
 
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     var view_state = try State.init(io);
-    const schedule_state = try schedule.load(allocator, io, config.schedule_file);
+
+    const schedule_state = try allocator.create(schedule.Schedule);
+    defer allocator.destroy(schedule_state);
+
+    try schedule.load(schedule_state, allocator, io, config.schedule_file);
 
     const tty = posix.STDIN_FILENO;
     const saved = posix.tcgetattr(tty) catch return error.CannotReadTty;
@@ -63,7 +67,7 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     output.interface.flush() catch {};
 }
 
-fn eventLoop(io: Io, view_state: *State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn eventLoop(io: Io, view_state: *State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     while (true) {
         var buffer: [4096]u8 = undefined;
         var output = Io.File.stdout().writer(io, &buffer);
@@ -80,7 +84,7 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: schedule.Schedule, conf
     }
 }
 
-fn performAction(view_state: *State, schedule_state: schedule.Schedule, intent: Action) void {
+fn performAction(view_state: *State, schedule_state: *const schedule.Schedule, intent: Action) void {
     _ = schedule_state;
 
     switch (intent) {
@@ -101,7 +105,7 @@ fn performAction(view_state: *State, schedule_state: schedule.Schedule, intent: 
     }
 }
 
-fn actionForKey(view_state: *State, schedule_state: schedule.Schedule, key: Key) Action {
+fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, key: Key) Action {
     _ = view_state;
     _ = schedule_state;
 
@@ -172,7 +176,7 @@ fn readByte(io: Io, timed: bool) !?u8 {
     }
 }
 
-fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
@@ -184,7 +188,7 @@ fn draw(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state
     }
 }
 
-fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     try writer.print("view: {any}\n", .{view_state});
     try writer.print("config: {any}\n", .{config.*});
     try writer.print("schedule actions: {any}\n", .{schedule_state.actions()});
@@ -220,52 +224,28 @@ fn printCell(writer: *Io.Writer, label: []const u8, width: u64, style: grid.Cell
     try writer.print(" {0s}{1s:<[2]}{3s} ", .{ style_code, label, width, reset });
 }
 
-fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: schedule.Schedule, config: *const Config) !void {
+fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // unused for now
-    _ = view_state;
-    _ = schedule_state;
     _ = config;
+    // TODO needs to change day, won't always be today
     const today = date.text(try date.today(io));
+    const cells = try grid.display(today, view_state.*, schedule_state);
 
     try writer.print("{s}\n\n", .{today});
     try writer.print("┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
-    try row(writer, 4, .{ .{ .label = "work-block", .style = .Block }, .{ .label = "work-block", .style = .Block }, .{ .label = "review PR", .style = .Action }, .{ .label = "", .style = .Empty } });
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│05│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│06│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│07│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│08│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│09│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│10│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│11│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│12│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│13│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│14│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│15│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│16│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│17│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│18│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│19│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│20│                   │                   │                   │                   │\n", .{});
-    try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
-    try writer.print("│21│                   │                   │                   │                   │\n", .{});
+
+    // TODO is this cells, 0.. necessary? is it better than rows => cells?
+    // N.B this itereates over cells AND a range starting from 0.
+    // the loop stops when cells runs out.
+    for (cells, 0..) |hour_cells, index| {
+        if (index != 0) { // prints a separator before every row except the
+                          // first.
+            try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
+        }
+        try row(writer, grid.view_start_hour + index, hour_cells);
+    }
+
     try writer.print("└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\n", .{});
-    // ┌┐┘└─├┤┼┬┴
 
     // TODO not actually the grid anymore, let's extract!
     try writer.print("\n", .{});
@@ -275,5 +255,10 @@ fn drawGrid(io: std.Io, writer: *Io.Writer, view_state: *const State, schedule_s
     try writer.print("\n", .{});
 
     try writer.print("Unscheduled Tasks\n", .{});
+
+
+    for (schedule_state.tasks()) |task| {
+        try writer.print("{s}\n", .{ task.name() });
+    }
     try writer.print("example: study concurrency control mechanisms in postgresql", .{});
 }

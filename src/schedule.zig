@@ -16,25 +16,92 @@
 
 const std = @import("std");
 const Io = std.Io;
+const date = @import("date.zig");
 
 const actions_name_length_max = 256;
 const actions_amount_max = 4096;
 const blocks_name_length_max = 256;
 const blocks_amount_max = 4096;
+const tasks_name_length_max = 256;
+const tasks_amount_max = 4096;
+const type_length_max = 256;
 const state_file_size_max = 1024 * 1024; // 1mb
 
 const Action = struct {
     id: u64,
-    name: []const u8,
+    name_buffer: [actions_name_length_max]u8 = undefined,
+    name_length: u16 = 0,
     when: TimeRange,
-    type: []const u8 = "work",
+    type_buffer: [type_length_max]u8 = undefined,
+    type_length: u16 = 0,
+
+    pub fn name(self: *const Action) []const u8 {
+        return self.name_buffer[0..self.name_length];
+    }
+
+    pub fn kind(self: *const Action) []const u8 {
+        return self.type_buffer[0..self.type_length];
+    }
 };
 
 const TimeBlock = struct {
     id: u64,
+    name_buffer: [actions_name_length_max]u8 = undefined,
+    name_length: u16 = 0,
+    when: RecurringTimeRange,
+    type_buffer: [type_length_max]u8 = undefined,
+    type_length: u16 = 0,
+
+    pub fn name(self: *const Action) []const u8 {
+        return self.name_buffer[0..self.name_length];
+    }
+
+    pub fn kind(self: *const Action) []const u8 {
+        return self.type_buffer[0..self.type_length];
+    }
+};
+
+const Task = struct {
+    name_buffer: [tasks_name_length_max]u8 = undefined,
+    name_length: u16 = 0,
+
+    pub fn name(self: *const Task) []const u8 {
+        return self.name_buffer[0..self.name_length];
+    }
+};
+
+const InputTask = struct {
+    name: []const u8,
+};
+
+const InputDateTime = struct {
+    date: []const u8,
+    time: Time,
+};
+
+const InputTimeRange = struct {
+    start: InputDateTime,
+    end: InputDateTime,
+};
+
+const InputAction = struct {
+    id: u64,
+    name: []const u8,
+    when: InputTimeRange,
+    type: []const u8 = "work",
+};
+
+const InputTimeBlock = struct {
+    id: u64,
     name: []const u8,
     when: RecurringTimeRange,
     type: []const u8 = "work",
+};
+
+const InputSchedule = struct {
+    actions: []const InputAction = &.{},
+    blocks: []const InputTimeBlock = &.{},
+    tasks: []const InputTask = &.{},
 };
 
 pub const Schedule = struct {
@@ -44,26 +111,65 @@ pub const Schedule = struct {
     blocks_buffer: [blocks_amount_max]TimeBlock = undefined,
     blocks_count: u64 = 0,
 
-    pub fn createAction(self: *Schedule, action: Action) !void {
-        if (self.actions_count >= self.actions_buffer.len) return error.TooManyActions;
-        if (action.name.len == 0) return error.InvalidName;
-        if (action.name.len > actions_name_length_max) return error.InvalidName;
+    tasks_buffer: [tasks_amount_max]Task = undefined,
+    tasks_count: u64 = 0,
 
-        // TODO we should write to the file at this point
+    pub fn createAction(self: *Schedule, input: InputAction) !void {
+        if (self.actions_count >= self.actions_buffer.len)
+            return error.TooManyActions;
+        if (input.name.len == 0 or input.name.len > actions_name_length_max)
+            return error.InvalidName;
+        if (input.type.len == 0 or input.type.len > type_length_max)
+            return error.InvalidType;
 
-        self.actions_buffer[self.actions_count] = action;
+        const start_date = try date.parse(input.when.start.date);
+        const end_date = try date.parse(input.when.end.date);
+
+        const action = &self.actions_buffer[self.actions_count];
+        action.id = input.id;
+
+        @memcpy(action.name_buffer[0..input.name.len], input.name);
+        action.name_length = @intCast(input.name.len);
+
+        @memcpy(action.type_buffer[0..input.type.len], input.type);
+        action.type_length = @intCast(input.type.len);
+
+        action.when = .{
+            .start = .{ .date = start_date, .time = input.when.start.time },
+            .end = .{ .date = end_date, .time = input.when.end.time },
+        };
+
         self.actions_count += 1;
     }
 
-    pub fn createBlock(self: *Schedule, block: TimeBlock) !void {
+    pub fn createBlock(self: *Schedule, input: InputTimeBlock) !void {
         if (self.blocks_count >= self.blocks_buffer.len) return error.TooManyBlocks;
-        if (block.name.len == 0) return error.InvalidName;
-        if (block.name.len > blocks_name_length_max) return error.InvalidName;
+        if (input.name.len == 0) return error.InvalidName;
+        if (input.name.len > blocks_name_length_max) return error.InvalidName;
 
-        // TODO we should write to the file at this point
+        const block = &self.blocks_buffer[self.blocks_count];
+        block.id = input.id;
+        block.when = input.when;
 
-        self.blocks_buffer[self.blocks_count] = block;
+        @memcpy(block.name_buffer[0..input.name.len], input.name);
+        block.name_length = @intCast(input.name.len);
+
+        @memcpy(block.type_buffer[0..input.type.len], input.type);
+        block.type_length = @intCast(input.type.len);
+
         self.blocks_count += 1;
+    }
+
+    pub fn createTask(self: *Schedule, input: InputTask) !void {
+        if (self.tasks_count >= self.tasks_buffer.len) return error.TooManyTasks;
+        if (input.name.len == 0) return error.InvalidName;
+        if (input.name.len > tasks_name_length_max) return error.InvalidName;
+
+        const task = &self.tasks_buffer[self.tasks_count];
+        @memcpy(task.name_buffer[0..input.name.len], input.name);
+        task.name_length = @intCast(input.name.len);
+
+        self.tasks_count += 1;
     }
 
     pub fn actions(self: *const Schedule) []const Action {
@@ -73,23 +179,16 @@ pub const Schedule = struct {
     pub fn blocks(self: *const Schedule) []const TimeBlock {
         return self.blocks_buffer[0..self.blocks_count];
     }
-};
 
-const ScheduleFile = struct {
-    actions: []const Action = &.{},
-    blocks: []const TimeBlock = &.{},
-};
-
-const Date = struct {
-    year: u16,
-    month: u8,
-    day: u8,
+    pub fn tasks(self: *const Schedule) []const Task {
+        return self.tasks_buffer[0..self.tasks_count];
+    }
 };
 
 const Time = [4]u8;
 
 const DateTime = struct {
-    date: []const u8,   // "YYYY-mm-dd" format
+    date: u32, // "YYYY-mm-dd" format
     time: Time,
 };
 
@@ -105,28 +204,27 @@ const TimeRange = struct {
     end: DateTime, // Exclusive
 };
 
-pub fn load(allocator: std.mem.Allocator, io: Io, path: []const u8) !Schedule {
+pub fn load(self: *Schedule, allocator: std.mem.Allocator, io: Io, path: []const u8) !void {
+    self.* = .{};
+
     const dir = Io.Dir.cwd();
     const bytes = dir.readFileAlloc(io, path, allocator, .limited(state_file_size_max)) catch |err| switch (err) {
-        error.FileNotFound => return .{},
+        error.FileNotFound => return,
         else => return err,
     };
     defer allocator.free(bytes);
-    return parse(allocator, bytes);
+    try parse(self,allocator, bytes);
 }
 
-fn parse(allocator: std.mem.Allocator, bytes: []const u8) !Schedule {
+fn parse(self: *Schedule, allocator: std.mem.Allocator, bytes: []const u8) !void {
     if (bytes.len > state_file_size_max) return error.FileTooLarge;
-    const parsed = try std.json.parseFromSlice(ScheduleFile, allocator, bytes, .{});
+    const parsed = try std.json.parseFromSlice(InputSchedule, allocator, bytes, .{});
     defer parsed.deinit();
 
     const schedule = parsed.value;
     if (schedule.actions.len > actions_amount_max) return error.TooManyActions;
 
-    var self: Schedule = .{};
-
     for (schedule.actions) |action| try self.createAction(action);
     for (schedule.blocks) |block| try self.createBlock(block);
-
-    return self;
+    for (schedule.tasks) |task| try self.createTask(task);
 }
