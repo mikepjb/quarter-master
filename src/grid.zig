@@ -91,7 +91,7 @@ test "places an action in its quarter-hour cell" {
         .day_view_current = try @import("date.zig").parse("2026-06-03"),
     };
 
-    const result = try display(view, events);
+    const result = try display(view, &events);
 
     // 09:15 = fifth row after 04:00, second quarter.
     try std.testing.expectEqualStrings("review PR", result[5][1].label);
