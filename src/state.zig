@@ -23,6 +23,10 @@ pub const State = struct {
     entry_error: []const u8 = "",
     entry_quarters: u32 = 1,
 
+    // multi-stage input state
+    input_pending_g: bool = false,
+    input_command_count: u32 = 1,
+
     dirty: bool = false, // whether this has been modified and in-theory does
                          // not match what is on disk.
 

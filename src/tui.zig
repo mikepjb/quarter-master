@@ -29,10 +29,14 @@ const Action = enum {
     move_down,
     move_left,
     move_right,
+    move_top,
+    move_bottom,
+    mark_g_prefix,
+    unmark_g_prefix,
     previous_day,
     next_day,
     today,
-    view_default,
+    reset,
     view_debug,
     begin_action,
     begin_task,
@@ -130,6 +134,17 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             if (position % grid.columns < grid.columns - 1)
                 view_state.cursor_grid_position += 1;
         },
+        .move_top => {
+            view_state.cursor_grid_position =
+                view_state.cursor_grid_position % 4;
+        },
+        .move_bottom => {
+            view_state.cursor_grid_position =
+                (grid.cell_count - grid.columns) +
+                view_state.cursor_grid_position % 4;
+        },
+        .mark_g_prefix => view_state.input_pending_g = true,
+        .unmark_g_prefix => view_state.input_pending_g = false,
         .previous_day => {
             if (view_state.day_view_current > 0)
                 view_state.day_view_current -= 1;
@@ -154,9 +169,18 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.entry_error = "";
         },
         .view_debug => view_state.view_current = .debug,
-        .view_default => view_state.view_current = .default,
+        .reset => {
+            view_state.view_current = .default;
+            view_state.input_pending_g = false;
+            view_state.input_command_count = 1;
+        },
         .none => {},
         .quit => unreachable,
+    }
+
+    // always unmark g-prefix after any action completes
+    if (intent != .mark_g_prefix) {
+        view_state.input_pending_g = false;
     }
 }
 
@@ -308,8 +332,17 @@ fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: K
 }
 
 fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, key: Key) Action {
-    _ = view_state;
     _ = schedule_state;
+
+    if (view_state.input_pending_g) {
+        return switch (key) {
+            .byte => |byte| switch (byte) {
+                'g' => .move_top,
+                else => .unmark_g_prefix,
+            },
+            else => .unmark_g_prefix,
+        };
+    }
 
     return switch (key) {
         .left => .move_left,
@@ -328,7 +361,9 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             ']' => .next_day,
             't' => .today,
             'd' => .view_debug,
-            'g', 0x03 => .view_default,
+            'g' => .mark_g_prefix,
+            'G' => .move_bottom,
+            0x03 => .reset,
             else => .none,
         },
         else => .none,

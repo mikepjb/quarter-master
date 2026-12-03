@@ -43,3 +43,6 @@ zig build # where it will compile to ./zig-out/bin/qm
   bottom row most likely
 - need to extract ascii term codes to term.zig and clear up TODOs
 - tasks.. should have ids too lol
+- all ids should be uuids most likely so we don't have to track existing ids.
+- input is large enough in tui.zig probably needs a tui/input.zig kinda
+  extraction.
