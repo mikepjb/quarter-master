@@ -25,6 +25,10 @@ const Key = union(enum) {
 const Action = enum {
     none,
     quit,
+    move_next,
+    move_prev,
+    move_start,
+    move_end,
     move_up,
     move_down,
     move_left,
@@ -118,6 +122,28 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     std.debug.assert(position < grid.cell_count);
 
     switch (intent) {
+        .move_next => {
+            if (position < grid.cell_count - 1) {
+                view_state.cursor_grid_position += 1;
+            } else {
+                view_state.cursor_grid_position = 0;
+            }
+        },
+        .move_prev => {
+            if (position > 0) {
+                view_state.cursor_grid_position -= 1;
+            } else {
+                view_state.cursor_grid_position = grid.cell_count - 1;
+            }
+        },
+        .move_start => {
+            view_state.cursor_grid_position =
+                position - position % grid.columns;
+        },
+        .move_end => {
+            view_state.cursor_grid_position =
+                position - position % grid.columns + grid.columns - 1;
+        },
         .move_up => {
             if (position >= grid.columns)
                 view_state.cursor_grid_position -= grid.columns;
@@ -353,6 +379,10 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             '\r', '\n' => .begin_action,
             'c' => .begin_task,
             'q' => .quit,
+            '0' => .move_start,
+            '$' => .move_end,
+            'w' => .move_next,
+            'b' => .move_prev,
             'h' => .move_left,
             'j' => .move_down,
             'k' => .move_up,
