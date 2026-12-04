@@ -42,6 +42,7 @@ const Action = enum {
     today,
     reset,
     view_debug,
+    view_task_list,
     delete,
     create_action,
     create_block,
@@ -258,6 +259,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.entry_error = "";
         },
         .view_debug => view_state.view_current = .debug,
+        .view_task_list => view_state.view_current = .task,
         .reset => {
             view_state.view_current = .default;
             view_state.input_pending_g = false;
@@ -488,12 +490,13 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             'l' => .move_right,
             '[' => .previous_day,
             ']' => .next_day,
-            't' => .today,
             'd' => .delete,
             'v' => .view_debug,
+            't' => .view_task_list,
             'g' => .mark_g_prefix,
             'G' => .move_bottom,
-            0x03 => .reset,
+            0x07 => .today, // Ctrl + G
+            0x03 => .reset, // Ctrl + C
             else => .none,
         },
         else => .none,
@@ -557,18 +560,43 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
-    // TODO should really be a switch statement
-    if (view_state.view_current != .default) {
-        try drawDebugInfo(writer, view_state, schedule_state, config);
-    } else {
-        try drawGrid(writer, view_state, schedule_state, config);
+    switch (view_state.view_current) {
+        .default => try drawGrid(writer, view_state, schedule_state, config),
+        .debug => try drawDebugInfo(writer, view_state, schedule_state, config),
+        .task => try drawTaskList(writer, schedule_state),
     }
+
+    try drawInputUI(writer, view_state);
 
     if (view_state.save_error.len != 0) {
         try writer.print(
             "\nSave failed: {s}\n",
             .{view_state.save_error},
         );
+    }
+}
+
+fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
+    if (view_state.entry_mode == .none) return;
+
+    const prompt = switch (view_state.entry_mode) {
+        .task => "New task",
+        .action => "New action",
+        .block => "New scheduled time block",
+        .none => unreachable,
+    };
+
+    // TODO should probably display an actual cursor here.
+    try writer.print("\n{s}: {s}_\n{s}\n", .{
+        prompt,
+        view_state.entry_buffer[0..view_state.entry_length],
+        view_state.entry_error,
+    });
+
+    if (view_state.entry_mode != .task) {
+        try writer.print(" ({d} minutes)", .{
+            view_state.entry_quarters * 15,
+        });
     }
 }
 
@@ -613,6 +641,14 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
     try writer.writeAll(reset);
 }
 
+fn drawTaskList(writer: *Io.Writer, schedule_state: *const schedule.Schedule) !void {
+    try writer.print("Unscheduled Tasks\n", .{});
+
+    for (schedule_state.tasks()) |task| {
+        try writer.print("{s}\n", .{task.name()});
+    }
+}
+
 fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // unused for now
     _ = config;
@@ -634,42 +670,6 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     }
 
     try writer.print("└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\n", .{});
-
-    // TODO not actually the grid anymore, let's extract!
-    try writer.print("\n", .{});
-
-    try writer.print("─────────────────────────────────────────────────────────────────────────────────\n", .{});
-
-    try writer.print("\n", .{});
-
-    try writer.print("Unscheduled Tasks\n", .{});
-
-    for (schedule_state.tasks()) |task| {
-        try writer.print("{s}\n", .{task.name()});
-    }
-
-    // TODO not part of the grid lol needs to be extracted
-    if (view_state.entry_mode != .none) {
-        const prompt = switch (view_state.entry_mode) {
-            .task => "New task",
-            .action => "New action",
-            .block => "New scheduled time block",
-            .none => unreachable,
-        };
-
-        // TODO should probably display an actual cursor here.
-        try writer.print("\n{s}: {s}_\n{s}\n", .{
-            prompt,
-            view_state.entry_buffer[0..view_state.entry_length],
-            view_state.entry_error,
-        });
-
-        if (view_state.entry_mode != .task) {
-            try writer.print(" ({d} minutes)", .{
-                view_state.entry_quarters * 15,
-            });
-        }
-    }
 }
 
 test "row start and end preserve the current row" {

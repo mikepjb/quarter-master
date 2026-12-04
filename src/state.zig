@@ -3,6 +3,7 @@ const date = @import("date.zig");
 
 pub const View = enum {
     default, // the main grid + unscheduled tasks view
+    task,
     debug, // prints debug info
 };
 
