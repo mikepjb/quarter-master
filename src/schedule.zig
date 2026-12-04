@@ -27,8 +27,32 @@ const tasks_amount_max = 4096;
 const type_length_max = 256;
 const state_file_size_max = 1024 * 1024; // 1mb
 
+pub const Id = [36]u8; // uuid, consider extracting
+
+fn generateId(io: Io) !Id {
+    var bytes: [16]u8 = undefined;
+    try io.randomSecure(&bytes);
+
+    // UUID v4 version and variant bits.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    const hex = std.fmt.bytesToHex(bytes, .lower);
+    var id: Id = undefined;
+
+    _ = std.fmt.bufPrint(&id, "{s}-{s}-{s}-{s}-{s}", .{
+        hex[0..8],
+        hex[8..12],
+        hex[12..16],
+        hex[16..20],
+        hex[20..32],
+    }) catch unreachable;
+
+    return id;
+}
+
 const Action = struct {
-    id: u64,
+    id: Id,
     name_buffer: [actions_name_length_max]u8 = undefined,
     name_length: u16 = 0,
     when: TimeRange,
@@ -45,7 +69,7 @@ const Action = struct {
 };
 
 const TimeBlock = struct {
-    id: u64,
+    id: Id,
     name_buffer: [actions_name_length_max]u8 = undefined,
     name_length: u16 = 0,
     when: RecurringTimeRange,
@@ -62,7 +86,7 @@ const TimeBlock = struct {
 };
 
 const Task = struct {
-    // TODO should also have ids - add when we move to UUID
+    id: Id,
     name_buffer: [tasks_name_length_max]u8 = undefined,
     name_length: u16 = 0,
 
@@ -72,6 +96,7 @@ const Task = struct {
 };
 
 const InputTask = struct {
+    id: ?Id = null,
     name: []const u8,
 };
 
@@ -86,14 +111,14 @@ const InputTimeRange = struct {
 };
 
 const InputAction = struct {
-    id: u64,
+    id: ?Id = null,
     name: []const u8,
     when: InputTimeRange,
     type: []const u8 = "work",
 };
 
 const InputTimeBlock = struct {
-    id: u64,
+    id: ?Id = null,
     name: []const u8,
     when: RecurringTimeRange,
     type: []const u8 = "work",
@@ -115,7 +140,7 @@ pub const Schedule = struct {
     tasks_buffer: [tasks_amount_max]Task = undefined,
     tasks_count: u64 = 0,
 
-    pub fn createAction(self: *Schedule, input: InputAction) !void {
+    pub fn createAction(self: *Schedule, io: Io, input: InputAction) !void {
         if (self.actions_count >= self.actions_buffer.len)
             return error.TooManyActions;
         if (input.name.len == 0 or input.name.len > actions_name_length_max)
@@ -127,7 +152,7 @@ pub const Schedule = struct {
         const end_date = try date.parse(input.when.end.date);
 
         const action = &self.actions_buffer[self.actions_count];
-        action.id = input.id;
+        action.id = input.id orelse try generateId(io);
 
         @memcpy(action.name_buffer[0..input.name.len], input.name);
         action.name_length = @intCast(input.name.len);
@@ -143,7 +168,26 @@ pub const Schedule = struct {
         self.actions_count += 1;
     }
 
-    pub fn createBlock(self: *Schedule, input: InputTimeBlock) !void {
+    pub fn deleteAction(self: *Schedule, id: Id) bool {
+        for (self.actions_buffer[0..self.actions_count], 0..) |*action, index| {
+            // TODO lookup will optimise this iteration and DLL?
+            if (!std.mem.eql(u8, &action.id, &id)) continue;
+
+            // shift remaining records
+            var next = index;
+            while (next + 1 < self.actions_count) : (next += 1) {
+                self.actions_buffer[next] = self.actions_buffer[next + 1];
+            }
+
+            self.actions_count -= 1;
+            self.actions_buffer[self.actions_count] = undefined;
+            return true;
+        }
+
+        return false;
+    }
+
+    pub fn createBlock(self: *Schedule, io: Io, input: InputTimeBlock) !void {
         if (self.blocks_count >= self.blocks_buffer.len) return error.TooManyBlocks;
         if (input.name.len == 0) return error.InvalidName;
         if (input.name.len > blocks_name_length_max) return error.InvalidName;
@@ -151,7 +195,7 @@ pub const Schedule = struct {
         if (input.type.len > type_length_max) return error.InvalidType;
 
         const block = &self.blocks_buffer[self.blocks_count];
-        block.id = input.id;
+        block.id = input.id orelse try generateId(io);
         block.when = input.when;
 
         @memcpy(block.name_buffer[0..input.name.len], input.name);
@@ -163,12 +207,14 @@ pub const Schedule = struct {
         self.blocks_count += 1;
     }
 
-    pub fn createTask(self: *Schedule, input: InputTask) !void {
+    pub fn createTask(self: *Schedule, io: Io, input: InputTask) !void {
         if (self.tasks_count >= self.tasks_buffer.len) return error.TooManyTasks;
         if (input.name.len == 0) return error.InvalidName;
         if (input.name.len > tasks_name_length_max) return error.InvalidName;
 
         const task = &self.tasks_buffer[self.tasks_count];
+        task.id = input.id orelse try generateId(io);
+
         @memcpy(task.name_buffer[0..input.name.len], input.name);
         task.name_length = @intCast(input.name.len);
 
@@ -242,10 +288,10 @@ pub fn load(self: *Schedule, allocator: std.mem.Allocator, io: Io, path: []const
         else => return err,
     };
     defer allocator.free(bytes);
-    try parse(self, allocator, bytes);
+    try parse(self, allocator, io, bytes);
 }
 
-fn parse(self: *Schedule, allocator: std.mem.Allocator, bytes: []const u8) !void {
+fn parse(self: *Schedule, allocator: std.mem.Allocator, io: Io, bytes: []const u8) !void {
     if (bytes.len > state_file_size_max) return error.FileTooLarge;
     const parsed = try std.json.parseFromSlice(InputSchedule, allocator, bytes, .{});
     defer parsed.deinit();
@@ -253,9 +299,9 @@ fn parse(self: *Schedule, allocator: std.mem.Allocator, bytes: []const u8) !void
     const schedule = parsed.value;
     if (schedule.actions.len > actions_amount_max) return error.TooManyActions;
 
-    for (schedule.actions) |action| try self.createAction(action);
-    for (schedule.blocks) |block| try self.createBlock(block);
-    for (schedule.tasks) |task| try self.createTask(task);
+    for (schedule.actions) |action| try self.createAction(io, action);
+    for (schedule.blocks) |block| try self.createBlock(io, block);
+    for (schedule.tasks) |task| try self.createTask(io, task);
 }
 
 pub fn writeJson(self: *const Schedule, writer: *Io.Writer) !void {

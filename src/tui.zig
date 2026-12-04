@@ -42,7 +42,8 @@ const Action = enum {
     today,
     reset,
     view_debug,
-    begin_action,
+    delete_action,
+    begin_action, // more like create really
     begin_task,
 };
 
@@ -114,7 +115,7 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
 
         // Avoid triggering actions when we are in entry mode.
         if (view_state.entry_mode != .none) {
-            try handleEntryKey(view_state, schedule_state, key);
+            try handleEntryKey(view_state, schedule_state, io, key);
             continue;
         }
 
@@ -144,8 +145,6 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
 }
 
 fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule, intent: Action) !void {
-    _ = schedule_state;
-
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < grid.cell_count);
 
@@ -216,6 +215,17 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.entry_length = 0;
             view_state.entry_error = "";
         },
+        .delete_action => {
+            if (view_state.view_current != .default) return;
+
+            const cells = try grid.display(view_state.*, schedule_state);
+            const cell = cells[position / grid.columns][position % grid.columns];
+
+            if (cell.action_id) |id| {
+                if (schedule_state.deleteAction(id))
+                    view_state.dirty = true;
+            }
+        },
         .begin_task => {
             if (view_state.view_current != .default) return;
             view_state.entry_mode = .task;
@@ -254,6 +264,7 @@ fn timeText(total_minutes: u32) [4]u8 {
 fn createCursorAction(
     view_state: *const State,
     schedule_state: *schedule.Schedule,
+    io: Io,
     name: []const u8,
 ) !void {
     const start_minutes =
@@ -271,8 +282,7 @@ fn createCursorAction(
 
     const current_date = date.text(view_state.day_view_current);
 
-    try schedule_state.createAction(.{
-        .id = 13, // TODO should be generated and unique
+    try schedule_state.createAction(io, .{
         .name = name,
         // TODO need to figure out from cursor position and if we
         // have a numeric prefix arg i.e 3<CR> vs just <CR>.
@@ -289,7 +299,7 @@ fn createCursorAction(
     });
 }
 
-fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
+fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule, io: Io) !void {
     const name = std.mem.trim(
         u8,
         view_state.entry_buffer[0..view_state.entry_length],
@@ -304,13 +314,13 @@ fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
 
     switch (view_state.entry_mode) {
         .task => {
-            schedule_state.createTask(.{ .name = name }) catch |err| {
+            schedule_state.createTask(io, .{ .name = name }) catch |err| {
                 view_state.entry_error = @errorName(err);
                 return;
             };
         },
         .action => {
-            createCursorAction(view_state, schedule_state, name) catch |err| {
+            createCursorAction(view_state, schedule_state, io, name) catch |err| {
                 view_state.entry_error = @errorName(err);
                 return;
             };
@@ -327,7 +337,7 @@ fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule) !void {
 // handleEntryKey reads a key press and stores it in the entry_buffer until
 // enter is pressed at which point it will write either an action or task using
 // the current cursor location as reference.
-fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: Key) !void {
+fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, io: Io, key: Key) !void {
     const byte = switch (key) {
         .byte => |value| value,
         else => return,
@@ -335,7 +345,7 @@ fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, key: K
 
     switch (byte) {
         '\r', '\n' => {
-            try submitEntry(view_state, schedule_state);
+            try submitEntry(view_state, schedule_state, io);
         },
         0x1b, 0x03 => {
             view_state.entry_mode = .none;
@@ -418,7 +428,8 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             '[' => .previous_day,
             ']' => .next_day,
             't' => .today,
-            'd' => .view_debug,
+            'd' => .delete_action,
+            'v' => .view_debug,
             'g' => .mark_g_prefix,
             'G' => .move_bottom,
             0x03 => .reset,

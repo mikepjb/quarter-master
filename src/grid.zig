@@ -20,6 +20,7 @@ pub const Cell = struct {
     label: []const u8,
     style: CellStyle,
     selected: bool = false,
+    action_id: ?schedule.Id = null,
 };
 
 pub const rows = 18; // 0400-2100
@@ -91,7 +92,12 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
         if (start_hour < view_start_hour or
             start_hour >= view_start_hour + rows) continue;
 
-        grid[start_hour - view_start_hour][start_minute / 15] = .{ .label = a.name(), .style = .Action };
+        grid[start_hour - view_start_hour][start_minute / 15] =
+            .{
+                .label = a.name(),
+                .style = .Action,
+                .action_id = a.id,
+            };
     }
 
     const position = view_state.cursor_grid_position;

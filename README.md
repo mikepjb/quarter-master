@@ -46,3 +46,9 @@ zig build # where it will compile to ./zig-out/bin/qm
 - all ids should be uuids most likely so we don't have to track existing ids.
 - input is large enough in tui.zig probably needs a tui/input.zig kinda
   extraction.
+- General Zig improvement, need to figure out how to extract "standard" building
+  blocks like id generation/time etc, is "stdx" the way? what other options do
+  we have and hopefully there are some that are also applicable to other
+  languages like javascript/golang. utils is not the answer! hopefully!
+- 'u' for undo and 'C-r' for redo lol going full vim here.
+- TUI is 650 lines of this codebase!
