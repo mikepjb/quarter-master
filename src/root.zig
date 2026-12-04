@@ -7,3 +7,10 @@ pub const tui = @import("tui.zig");
 
 // minor packages to support the application
 pub const date = @import("date.zig");
+
+test {
+    _ = @import("tui.zig");
+    _ = @import("grid.zig");
+    _ = @import("schedule.zig");
+    _ = @import("date.zig");
+}
