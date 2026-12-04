@@ -21,6 +21,7 @@ pub const Cell = struct {
     style: CellStyle,
     selected: bool = false,
     action_id: ?schedule.Id = null,
+    block_id: ?schedule.Id = null,
 };
 
 pub const rows = 18; // 0400-2100
@@ -72,32 +73,36 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
             grid[position / columns][position % columns] = .{
                 .label = block.name(),
                 .style = .Block,
+                .block_id = block.id,
             };
         }
     }
 
-    for (schedule_state.actions()) |*a| {
-        if (a.when.start.date != view_state.day_view_current) continue;
+    for (schedule_state.actions()) |*action| {
+        const start =
+            @as(u64, action.when.start.date) * 1440 +
+            try minutes(action.when.start.time);
 
-        const start_time = a.when.start.time;
-        std.debug.assert(start_time.len == 4);
-        const start_hour = try std.fmt.parseInt(u64, start_time[0..2], 10);
-        const start_minute = try std.fmt.parseInt(u64, start_time[2..4], 10);
+        const end =
+            @as(u64, action.when.end.date) * 1440 +
+            try minutes(action.when.end.time);
 
-        if (start_hour >= 24) return error.InvalidTimeHour;
-        if (start_minute >= 60 or
-            start_minute % 15 != 0)
-            return error.InvalidTimeMinuteNonQuarterly;
+        if (end <= start) return error.InvalidTimeRange;
 
-        if (start_hour < view_start_hour or
-            start_hour >= view_start_hour + rows) continue;
+        for (0..cell_count) |position| {
+            const instant =
+                @as(u64, view_state.day_view_current) * 1440 +
+                view_start_hour * 60 +
+                position * 15;
 
-        grid[start_hour - view_start_hour][start_minute / 15] =
-            .{
-                .label = a.name(),
+            if (instant < start or instant >= end) continue;
+
+            grid[position / columns][position % columns] = .{
+                .label = if (instant == start) action.name() else "-",
                 .style = .Action,
-                .action_id = a.id,
+                .action_id = action.id
             };
+        }
     }
 
     const position = view_state.cursor_grid_position;

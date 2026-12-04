@@ -187,6 +187,25 @@ pub const Schedule = struct {
         return false;
     }
 
+    pub fn deleteBlock(self: *Schedule, id: Id) bool {
+        for (self.blocks_buffer[0..self.blocks_count], 0..) |*block, index| {
+            // TODO lookup will optimise this iteration and DLL?
+            if (!std.mem.eql(u8, &block.id, &id)) continue;
+
+            // shift remaining records
+            var next = index;
+            while (next + 1 < self.blocks_count) : (next += 1) {
+                self.blocks_buffer[next] = self.blocks_buffer[next + 1];
+            }
+
+            self.blocks_count -= 1;
+            self.blocks_buffer[self.blocks_count] = undefined;
+            return true;
+        }
+
+        return false;
+    }
+
     pub fn createBlock(self: *Schedule, io: Io, input: InputTimeBlock) !void {
         if (self.blocks_count >= self.blocks_buffer.len) return error.TooManyBlocks;
         if (input.name.len == 0) return error.InvalidName;

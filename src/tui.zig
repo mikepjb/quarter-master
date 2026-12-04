@@ -42,7 +42,7 @@ const Action = enum {
     today,
     reset,
     view_debug,
-    delete_action,
+    delete,
     create_action,
     create_block,
     create_task,
@@ -235,7 +235,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.entry_error = "";
             view_state.entry_quarters = view_state.input_command_count;
         },
-        .delete_action => {
+        .delete => {
             if (view_state.view_current != .default) return;
 
             const cells = try grid.display(view_state.*, schedule_state);
@@ -243,6 +243,11 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
 
             if (cell.action_id) |id| {
                 if (schedule_state.deleteAction(id))
+                    view_state.dirty = true;
+            } else if (cell.block_id) |id| { // else if important here, we don't
+                                             // want to delete BOTH
+                                             // unintentionally.
+                if (schedule_state.deleteBlock(id))
                     view_state.dirty = true;
             }
         },
@@ -484,7 +489,7 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             '[' => .previous_day,
             ']' => .next_day,
             't' => .today,
-            'd' => .delete_action,
+            'd' => .delete,
             'v' => .view_debug,
             'g' => .mark_g_prefix,
             'G' => .move_bottom,
