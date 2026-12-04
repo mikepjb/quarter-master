@@ -557,3 +557,40 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
         });
     }
 }
+
+test "row start and end preserve the current row" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    const cases = [_]struct {
+        position: u32,
+        start: u32,
+        end: u32,
+    }{
+        .{ .position = 0, .start = 0, .end = 3 },
+        .{ .position = 7, .start = 4, .end = 7 },
+        .{ .position = 14, .start = 12, .end = 15 },
+        .{ .position = 71, .start = 68, .end = 71 },
+    };
+
+    for (cases) |case| {
+        var view: State = .{
+            .day_view_current = 0,
+            .cursor_grid_position = case.position,
+        };
+
+        try performAction(std.testing.io, &view, events, .move_start);
+        try std.testing.expectEqual(
+            case.start,
+            view.cursor_grid_position,
+        );
+
+        view.cursor_grid_position = case.position;
+        try performAction(std.testing.io, &view, events, .move_end);
+        try std.testing.expectEqual(
+            case.end,
+            view.cursor_grid_position,
+        );
+    }
+}
