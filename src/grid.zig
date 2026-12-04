@@ -110,8 +110,8 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
 
 test "places an action in its quarter-hour cell" {
     var events: schedule.Schedule = .{};
-    try events.createAction(.{
-        .id = 1,
+    try events.createAction(std.testing.io, .{
+        .id = "00000000-0000-0000-0000-000000000001".*,
         .name = "review PR",
         .when = .{
             .start = .{
