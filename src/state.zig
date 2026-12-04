@@ -9,6 +9,7 @@ pub const View = enum {
 pub const EntryMode = enum {
     none,
     action,
+    block, // a.k.a scheduled time block
     task,
 };
 

@@ -43,8 +43,9 @@ const Action = enum {
     reset,
     view_debug,
     delete_action,
-    begin_action, // more like create really
-    begin_task,
+    create_action,
+    create_block,
+    create_task,
 };
 
 const InputAction = enum {
@@ -117,6 +118,17 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
         if (view_state.entry_mode != .none) {
             try handleEntryKey(view_state, schedule_state, io, key);
             continue;
+        }
+
+        // Numerical prefix handling
+        switch (key) {
+            .byte => |byte| {
+                if (byte >= '1' and byte <= '9') {
+                    view_state.input_command_count = byte - '0';
+                    continue;
+                }
+            },
+            else => {},
         }
 
         const intent = actionForKey(view_state, schedule_state, key);
@@ -209,11 +221,19 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         .today => {
             view_state.day_view_current = try date.today(io);
         },
-        .begin_action => {
+        .create_action => {
             if (view_state.view_current != .default) return;
             view_state.entry_mode = .action;
             view_state.entry_length = 0;
             view_state.entry_error = "";
+            view_state.entry_quarters = view_state.input_command_count;
+        },
+        .create_block => {
+            if (view_state.view_current != .default) return;
+            view_state.entry_mode = .block;
+            view_state.entry_length = 0;
+            view_state.entry_error = "";
+            view_state.entry_quarters = view_state.input_command_count;
         },
         .delete_action => {
             if (view_state.view_current != .default) return;
@@ -226,7 +246,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
                     view_state.dirty = true;
             }
         },
-        .begin_task => {
+        .create_task => {
             if (view_state.view_current != .default) return;
             view_state.entry_mode = .task;
             view_state.entry_length = 0;
@@ -245,6 +265,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     // always unmark g-prefix after any action completes
     if (intent != .mark_g_prefix) {
         view_state.input_pending_g = false;
+        view_state.input_command_count = 1;
     }
 }
 
@@ -267,36 +288,64 @@ fn createCursorAction(
     io: Io,
     name: []const u8,
 ) !void {
-    const start_minutes =
-        grid.view_start_hour * 60 +
-        view_state.cursor_grid_position * 15;
-
-    const end_minutes =
-        start_minutes + view_state.entry_quarters * 15;
-
-    const remaining = grid.cell_count - view_state.cursor_grid_position;
-
-    if (view_state.entry_quarters == 0 or
-        view_state.entry_quarters > remaining)
-        return error.InvalidDuration;
-
+    const range = try cursorRange(view_state);
     const current_date = date.text(view_state.day_view_current);
 
     try schedule_state.createAction(io, .{
         .name = name,
-        // TODO need to figure out from cursor position and if we
-        // have a numeric prefix arg i.e 3<CR> vs just <CR>.
         .when = .{
             .start = .{
                 .date = &current_date,
-                .time = timeText(start_minutes),
+                .time = range.start,
             },
             .end = .{
                 .date = &current_date,
-                .time = timeText(end_minutes),
+                .time = range.end,
             },
         },
     });
+}
+
+fn createCursorBlock(
+    view_state: *const State,
+    schedule_state: *schedule.Schedule,
+    io: Io,
+    name: []const u8,
+) !void {
+    const range = try cursorRange(view_state);
+
+    try schedule_state.createBlock(io, .{
+        .name = name,
+        .when = .{
+            .start = range.start,
+            .end = range.end,
+        },
+    });
+}
+
+const CursorRange = struct {
+    start: [4]u8,
+    end: [4]u8,
+};
+
+fn cursorRange(view_state: *const State) !CursorRange {
+    const position = view_state.cursor_grid_position;
+
+    if (position >= grid.cell_count)
+        return error.InvalidPosition;
+
+    const remaining = grid.cell_count - position;
+    if (view_state.entry_quarters == 0 or
+        view_state.entry_quarters > remaining)
+        return error.InvalidDuration;
+
+    const start = grid.view_start_hour * 60 + position * 15;
+    const end = start + view_state.entry_quarters * 15;
+
+    return .{
+        .start = timeText(start),
+        .end = timeText(end),
+    };
 }
 
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule, io: Io) !void {
@@ -315,6 +364,12 @@ fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule, io: Io) !
     switch (view_state.entry_mode) {
         .task => {
             schedule_state.createTask(io, .{ .name = name }) catch |err| {
+                view_state.entry_error = @errorName(err);
+                return;
+            };
+        },
+        .block => {
+            createCursorBlock(view_state, schedule_state, io, name) catch |err| {
                 view_state.entry_error = @errorName(err);
                 return;
             };
@@ -414,8 +469,9 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
         .up => .move_up,
         .right => .move_right,
         .byte => |byte| switch (byte) {
-            '\r', '\n' => .begin_action,
-            'c' => .begin_task,
+            '\r', '\n' => .create_action,
+            's' => .create_block,
+            'c' => .create_task,
             'q' => .quit,
             '0' => .move_start,
             '$' => .move_end,
@@ -592,6 +648,7 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
         const prompt = switch (view_state.entry_mode) {
             .task => "New task",
             .action => "New action",
+            .block => "New scheduled time block",
             .none => unreachable,
         };
 
@@ -601,6 +658,12 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
             view_state.entry_buffer[0..view_state.entry_length],
             view_state.entry_error,
         });
+
+        if (view_state.entry_mode != .task) {
+            try writer.print(" ({d} minutes)", .{
+                view_state.entry_quarters * 15,
+            });
+        }
     }
 }
 
