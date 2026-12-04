@@ -99,7 +99,18 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
         try draw(&output.interface, view_state, schedule_state, config);
         try output.interface.flush();
 
-        const key = try readKey(io) orelse return;
+        const key = try readKey(io) orelse {
+            // TODO Is saving on EOF necessary if we capture C-d?
+            if (view_state.dirty) {
+                try schedule.save(
+                    schedule_state,
+                    io,
+                    Io.Dir.cwd(),
+                    config.schedule_file,
+                );
+            }
+            return;
+        };
 
         // Avoid triggering actions when we are in entry mode.
         if (view_state.entry_mode != .none) {
@@ -109,7 +120,24 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
 
         const intent = actionForKey(view_state, schedule_state, key);
 
-        if (intent == .quit) return;
+        if (intent == .quit) {
+            if (view_state.dirty) {
+                schedule.save(
+                    schedule_state,
+                    io,
+                    Io.Dir.cwd(),
+                    config.schedule_file,
+                ) catch |err| {
+                    view_state.save_error = @errorName(err);
+                    continue;
+                };
+
+                view_state.dirty = false;
+                view_state.save_error = "";
+            }
+
+            return;
+        }
 
         try performAction(io, view_state, schedule_state, intent);
     }
@@ -462,6 +490,13 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
         try drawDebugInfo(writer, view_state, schedule_state, config);
     } else {
         try drawGrid(writer, view_state, schedule_state, config);
+    }
+
+    if (view_state.save_error.len != 0) {
+        try writer.print(
+            "\nSave failed: {s}\n",
+            .{view_state.save_error},
+        );
     }
 }
 

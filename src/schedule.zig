@@ -62,6 +62,7 @@ const TimeBlock = struct {
 };
 
 const Task = struct {
+    // TODO should also have ids - add when we move to UUID
     name_buffer: [tasks_name_length_max]u8 = undefined,
     name_length: u16 = 0,
 
@@ -206,6 +207,32 @@ const TimeRange = struct {
     end: DateTime, // Exclusive
 };
 
+pub fn save(
+    self: *const Schedule,
+    io: Io,
+    dir: Io.Dir,
+    path: []const u8,
+) !void {
+    var atomic = try dir.createFileAtomic(
+        io,
+        path,
+        .{ .replace = true },
+    );
+    defer atomic.deinit(io);
+
+    var buffer: [4096]u8 = undefined;
+    var output = atomic.file.writer(io, &buffer);
+
+    try writeJson(self, &output.interface);
+
+    if (output.logicalPos() > state_file_size_max)
+        return error.FileTooLarge;
+
+    try output.interface.flush();
+    try atomic.file.sync(io);
+    try atomic.replace(io);
+}
+
 pub fn load(self: *Schedule, allocator: std.mem.Allocator, io: Io, path: []const u8) !void {
     self.* = .{};
 
@@ -215,7 +242,7 @@ pub fn load(self: *Schedule, allocator: std.mem.Allocator, io: Io, path: []const
         else => return err,
     };
     defer allocator.free(bytes);
-    try parse(self,allocator, bytes);
+    try parse(self, allocator, bytes);
 }
 
 fn parse(self: *Schedule, allocator: std.mem.Allocator, bytes: []const u8) !void {
@@ -229,4 +256,61 @@ fn parse(self: *Schedule, allocator: std.mem.Allocator, bytes: []const u8) !void
     for (schedule.actions) |action| try self.createAction(action);
     for (schedule.blocks) |block| try self.createBlock(block);
     for (schedule.tasks) |task| try self.createTask(task);
+}
+
+pub fn writeJson(self: *const Schedule, writer: *Io.Writer) !void {
+    var json: std.json.Stringify = .{
+        .writer = writer,
+        .options = .{ .whitespace = .indent_2 },
+    };
+
+    try json.beginObject();
+
+    try json.objectField("actions");
+    try json.beginArray();
+    for (self.actions()) |*action| {
+        const start_date = date.text(action.when.start.date);
+        const end_date = date.text(action.when.end.date);
+
+        try json.write(InputAction{
+            .id = action.id,
+            .name = action.name(),
+            .type = action.kind(),
+            .when = .{
+                .start = .{
+                    .date = &start_date,
+                    .time = action.when.start.time,
+                },
+                .end = .{
+                    .date = &end_date,
+                    .time = action.when.end.time,
+                },
+            },
+        });
+    }
+    try json.endArray();
+
+    try json.objectField("blocks");
+    try json.beginArray();
+    for (self.blocks()) |*block| {
+        try json.write(InputTimeBlock{
+            .id = block.id,
+            .name = block.name(),
+            .type = block.kind(),
+            .when = block.when,
+        });
+    }
+    try json.endArray();
+
+    try json.objectField("tasks");
+    try json.beginArray();
+    for (self.tasks()) |*task| {
+        try json.write(InputTask{
+            .name = task.name(),
+        });
+    }
+    try json.endArray();
+
+    try json.endObject();
+    try writer.writeByte('\n');
 }
