@@ -158,6 +158,19 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
 }
 
 fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule, intent: Action) !void {
+    // always unmark g-prefix after any action completes
+    defer {
+        if (intent != .mark_g_prefix) {
+            view_state.input_pending_g = false;
+            view_state.input_command_count = 1;
+        }
+    }
+
+    if (view_state.view_current == .task) {
+        if (try performTaskAction(io, view_state, schedule_state, intent))
+            return;
+    }
+
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < grid.cell_count);
 
@@ -246,8 +259,8 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
                 if (schedule_state.deleteAction(id))
                     view_state.dirty = true;
             } else if (cell.block_id) |id| { // else if important here, we don't
-                                             // want to delete BOTH
-                                             // unintentionally.
+                // want to delete BOTH
+                // unintentionally.
                 if (schedule_state.deleteBlock(id))
                     view_state.dirty = true;
             }
@@ -268,12 +281,45 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         .none => {},
         .quit => unreachable,
     }
+}
 
-    // always unmark g-prefix after any action completes
-    if (intent != .mark_g_prefix) {
-        view_state.input_pending_g = false;
-        view_state.input_command_count = 1;
+fn performTaskAction(
+    io: Io,
+    view_state: *State,
+    schedule_state: *schedule.Schedule,
+    intent: Action,
+) !bool {
+    _ = io;
+
+    clampTaskCursor(view_state, schedule_state);
+    const position = view_state.cursor_task_position;
+
+    switch (intent) {
+        .move_up, .move_prev => {
+            if (position > 0)
+                view_state.cursor_task_position -= 1;
+        },
+        .move_down, .move_next => {
+            if (position + 1 < schedule_state.tasks_count)
+                view_state.cursor_task_position += 1;
+        },
+        .move_top, .move_start => {
+            view_state.cursor_task_position = 0;
+        },
+        .move_bottom, .move_end => {
+            if (schedule_state.tasks_count > 0) {
+                view_state.cursor_task_position =
+                    @intCast(schedule_state.tasks_count - 1);
+            }
+        },
+        .move_left, .move_right => {},
+        .delete, .create_action => {
+            // TODO implement!
+        },
+        else => return false,
     }
+
+    return true;
 }
 
 fn timeText(total_minutes: u32) [4]u8 {
@@ -353,6 +399,17 @@ fn cursorRange(view_state: *const State) !CursorRange {
         .start = timeText(start),
         .end = timeText(end),
     };
+}
+
+fn clampTaskCursor(view_state: *State, schedule_state: *const schedule.Schedule) void {
+    if (schedule_state.tasks_count == 0) {
+        view_state.cursor_task_position = 0;
+        return;
+    }
+
+    const last: u32 = @intCast(schedule_state.tasks_count - 1);
+    view_state.cursor_task_position =
+        @min(view_state.cursor_task_position, last);
 }
 
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule, io: Io) !void {
@@ -563,7 +620,7 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     switch (view_state.view_current) {
         .default => try drawGrid(writer, view_state, schedule_state, config),
         .debug => try drawDebugInfo(writer, view_state, schedule_state, config),
-        .task => try drawTaskList(writer, schedule_state),
+        .task => try drawTaskList(writer, view_state, schedule_state),
     }
 
     try drawInputUI(writer, view_state);
@@ -641,10 +698,22 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
     try writer.writeAll(reset);
 }
 
-fn drawTaskList(writer: *Io.Writer, schedule_state: *const schedule.Schedule) !void {
-    try writer.print("Unscheduled Tasks\n", .{});
+fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule) !void {
+    try writer.writeAll("Unscheduled Tasks\n\n");
 
-    for (schedule_state.tasks()) |task| {
+    if (schedule_state.tasks_count == 0) {
+        try writer.writeAll("No unscheduled tasks.\n");
+        return;
+    }
+
+    for (schedule_state.tasks(), 0..) |*task, index| {
+        try writer.writeAll(
+            if (index == view_state.cursor_task_position)
+                "\x1b[36m>\x1b[0m "
+            else
+                "  ",
+        );
+
         try writer.print("{s}\n", .{task.name()});
     }
 }

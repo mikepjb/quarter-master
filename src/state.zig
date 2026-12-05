@@ -16,6 +16,7 @@ pub const EntryMode = enum {
 
 pub const State = struct {
     cursor_grid_position: u32 = 0,
+    cursor_task_position: u32 = 0,
     day_view_current: u32,
     view_current: View = .default,
 
@@ -25,7 +26,8 @@ pub const State = struct {
     entry_error: []const u8 = "",
     entry_quarters: u32 = 1,
 
-    save_error: []const u8 = "",
+    save_error: []const u8 = "", // TODO possibly combine with 'notice'
+    notice: []const u8 = "",
 
     // multi-stage input state
     input_pending_g: bool = false,
