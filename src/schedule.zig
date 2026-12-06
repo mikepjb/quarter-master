@@ -411,6 +411,7 @@ pub fn writeJson(self: *const Schedule, writer: *Io.Writer) !void {
     try json.beginArray();
     for (self.tasks()) |*task| {
         try json.write(InputTask{
+            .id = task.id,
             .name = task.name(),
         });
     }

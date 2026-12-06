@@ -52,3 +52,4 @@ zig build # where it will compile to ./zig-out/bin/qm
   languages like javascript/golang. utils is not the answer! hopefully!
 - 'u' for undo and 'C-r' for redo lol going full vim here.
 - TUI is 650 lines of this codebase!
+- numerical prefix for movement i.e 10j or 5<left> etc

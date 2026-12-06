@@ -166,6 +166,8 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         }
     }
 
+    view_state.notice = "";
+
     if (view_state.view_current == .task) {
         if (try performTaskAction(io, view_state, schedule_state, intent))
             return;
@@ -289,8 +291,6 @@ fn performTaskAction(
     schedule_state: *schedule.Schedule,
     intent: Action,
 ) !bool {
-    _ = io;
-
     clampTaskCursor(view_state, schedule_state);
     const position = view_state.cursor_task_position;
 
@@ -324,7 +324,15 @@ fn performTaskAction(
             }
         },
         .create_action => {
-            // no-op
+            scheduleSelectedTask(io, view_state, schedule_state) catch |err| switch (err) {
+                error.InvalidPosition,
+                error.InvalidDuration,
+                error.TimeOccupied,
+                error.TooManyActions,
+                error.TaskNotFound,
+                => view_state.notice = @errorName(err),
+                else => return err,
+            };
         },
         else => return false,
     }
@@ -623,6 +631,45 @@ fn readByte(io: Io, timed: bool) !?u8 {
     }
 }
 
+fn scheduleSelectedTask(
+    io: Io,
+    view_state: *State,
+    schedule_state: *schedule.Schedule,
+) !void {
+    if (view_state.cursor_task_position >= schedule_state.tasks_count) return;
+
+    view_state.entry_quarters = view_state.input_command_count;
+    const range = try cursorRange(view_state);
+
+    const cells = try grid.display(view_state.*, schedule_state);
+    const first = view_state.cursor_grid_position;
+    const end = first + view_state.entry_quarters;
+
+    for (first..end) |position| {
+        if (cells[position / grid.columns][position % grid.columns].action_id != null)
+            return error.TimeOccupied;
+    }
+
+    const id =
+        schedule_state.tasks()[view_state.cursor_task_position].id;
+    const current_date = date.text(view_state.day_view_current);
+
+    try schedule_state.scheduleTask(io, id, .{
+        .start = .{
+            .date = &current_date,
+            .time = range.start,
+        },
+        .end = .{
+            .date = &current_date,
+            .time = range.end,
+        },
+    });
+
+    clampTaskCursor(view_state, schedule_state);
+    view_state.dirty = true;
+    view_state.view_current = .default;
+}
+
 fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
@@ -664,6 +711,10 @@ fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
         try writer.print(" ({d} minutes)", .{
             view_state.entry_quarters * 15,
         });
+    }
+
+    if (view_state.notice.len != 0) {
+        try writer.print("\n{s}\n", .{view_state.notice});
     }
 }
 
@@ -809,5 +860,33 @@ test "deleting the last task clamps selection and preserves the grid cursor" {
     try std.testing.expectEqualStrings("keep", events.tasks()[0].name());
     try std.testing.expectEqual(@as(u32, 0), view.cursor_task_position);
     try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+    try std.testing.expect(view.dirty);
+}
+
+test "scheduling a task preserves its identity and uses the numeric duration" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    try events.createTask(std.testing.io, .{ .name = "review PR" });
+    const id = events.tasks()[0].id;
+
+    var view: State = .{
+        .day_view_current = try date.parse("2026-06-04"),
+        .view_current = .task,
+        .cursor_grid_position = 21, // 09:15
+        .input_command_count = 3,
+    };
+
+    try performAction(std.testing.io, &view, events, .create_action);
+
+    try std.testing.expectEqual(@as(u64, 0), events.tasks_count);
+    try std.testing.expectEqual(@as(u64, 1), events.actions_count);
+
+    const action = &events.actions()[0];
+    try std.testing.expectEqualDeep(id, action.id);
+    try std.testing.expectEqualStrings("review PR", action.name());
+    try std.testing.expectEqualStrings("0915", &action.when.start.time);
+    try std.testing.expectEqual(View.default, view.view_current);
     try std.testing.expect(view.dirty);
 }
