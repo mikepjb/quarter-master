@@ -22,6 +22,9 @@ zig build # where it will compile to ./zig-out/bin/qm
 - In TUI mode (the default with `qm`):
     - We render the initial UI
     - Wait for input
+    - Highlight the current hour in yellow on today's grid, refreshed on input
+      (dates and hours currently use UTC).
+    - Truncate grid labels to fit their cells.
 - (planned) you should also be able to use `qm add get milk` to create new tasks
   without opening the TUI.
 - (planned) we also want to compile this project to WASM and provide a simple
@@ -29,28 +32,13 @@ zig build # where it will compile to ./zig-out/bin/qm
 
 ## Potential Improvements
 
-- Drawing functions could be functional, build and return a string.
-    - Makes it easier to test the draw functions given a particular state.
-- Day of the week for blocks so i.e mon/fri is family not travel.
-    - also day of the week on the top row i.e Tue dd-mm-yyyy
-- React on terminal window resize/scroll.
-- (vim enhancement) auto-grep for TODOs keybinding, fail over 12? dirty dozen
-  error lol
-- gg + G and positional arguments for both creation of actions/schedules AND
-  movement within the grid.
-- Ability to move task => action
-- task/action or input in general has no visual feedback yet, need an ex style
-  bottom row most likely
-- need to extract ascii term codes to term.zig and clear up TODOs
-- tasks.. should have ids too lol
-- all ids should be uuids most likely so we don't have to track existing ids.
-- input is large enough in tui.zig probably needs a tui/input.zig kinda
-  extraction.
-- General Zig improvement, need to figure out how to extract "standard" building
-  blocks like id generation/time etc, is "stdx" the way? what other options do
-  we have and hopefully there are some that are also applicable to other
-  languages like javascript/golang. utils is not the answer! hopefully!
-- 'u' for undo and 'C-r' for redo lol going full vim here.
-- TUI is 650 lines of this codebase!
-- numerical prefix for movement i.e 10j or 5<left> etc
-- better drawing of the grid, still get the ocassional flash
+Suggested order (terminal-code extraction and basic flicker reduction are done):
+
+1. Extract input handling from `tui.zig`: separate key decoding and text editing
+   before adding more key-driven features.
+2. Add `u` for undo and `Ctrl-r` for redo: centralize reversible schedule edits
+   with bounded history; this is the largest application-logic change.
+3. Handle terminal resize/scroll: add a viewport that keeps selection visible
+   and prevents grids taller than the terminal from scrolling on redraw.
+4. Extract UUID generation when useful; reduce `tui.zig` through these changes
+   and cohesive rendering extraction, rather than splitting for line count.

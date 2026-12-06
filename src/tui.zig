@@ -6,6 +6,7 @@ const date = @import("date.zig");
 const Config = @import("config.zig").Config;
 const schedule = @import("schedule.zig");
 const grid = @import("grid.zig");
+const term = @import("term.zig");
 
 // TODO tidy up with overall state import, public interface needs restricting.
 const View = @import("state.zig").View;
@@ -80,7 +81,7 @@ pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     posix.tcsetattr(tty, .NOW, mode) catch return error.CannotSetTty;
     defer restoreTerminal(io, tty, saved);
 
-    try eventLoop(io, &view_state, schedule_state, config);
+    try eventLoop(allocator, io, &view_state, schedule_state, config);
 }
 
 fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
@@ -91,7 +92,7 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     // defaults.
     var buffer: [64]u8 = undefined;
     var output = Io.File.stdout().writer(io, &buffer);
-    output.interface.writeAll("\x1b[?25h") catch return;
+    output.interface.writeAll(term.restore) catch return;
     output.interface.flush() catch {};
 }
 
@@ -124,12 +125,19 @@ fn consumeCount(view_state: *State, key: Key) bool {
     return true;
 }
 
-fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, config: *const Config) !void {
+fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_state: *schedule.Schedule, config: *const Config) !void {
+    // Stage the entire frame before writing, including frames larger than the
+    // stdout buffer. Frame size is bounded by the schedule's record/name limits.
+    var frame = Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
+
     while (true) {
         var buffer: [4096]u8 = undefined;
         var output = Io.File.stdout().writer(io, &buffer);
 
-        try draw(&output.interface, view_state, schedule_state, config);
+        frame.clearRetainingCapacity();
+        try draw(&frame.writer, view_state, schedule_state, config, try date.current(io));
+        try output.interface.writeAll(frame.written());
         try output.interface.flush();
 
         const key = try readKey(io) orelse {
@@ -710,8 +718,8 @@ fn scheduleSelectedTask(
     view_state.view_current = .default;
 }
 
-fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
-    try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
+fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config, current: date.Current) !void {
+    try writer.writeAll(term.frame_begin);
 
     const title = switch (view_state.view_current) {
         .default => "Schedule",
@@ -720,7 +728,8 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     };
 
     try writer.print(
-        "\x1b[1m{s} {s}\x1b[0m\n\x1b[2m{s}\x1b[0m\n\n",
+        term.style_bold ++ "{s} {s}" ++ term.style_reset ++ term.line_end ++
+            term.style_dim ++ "{s}" ++ term.style_reset ++ term.line_end ++ term.line_end,
         .{
             date.weekday(view_state.day_view_current),
             date.text(view_state.day_view_current),
@@ -729,7 +738,7 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     );
 
     switch (view_state.view_current) {
-        .default => try drawGrid(writer, view_state, schedule_state, config),
+        .default => try drawGrid(writer, view_state, schedule_state, config, current),
         .debug => try drawDebugInfo(writer, view_state, schedule_state, config),
         .task => try drawTaskList(writer, view_state, schedule_state),
     }
@@ -737,15 +746,17 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     try drawInputUI(writer, view_state);
 
     if (view_state.notice.len != 0) {
-        try writer.print("\n{s}\n", .{view_state.notice});
+        try writer.print(term.line_end ++ "{s}" ++ term.line_end, .{view_state.notice});
     }
 
     if (view_state.save_error.len != 0) {
         try writer.print(
-            "\nSave failed: {s}\n",
+            term.line_end ++ "Save failed: {s}" ++ term.line_end,
             .{view_state.save_error},
         );
     }
+
+    try writer.writeAll(term.frame_end);
 }
 
 fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
@@ -759,7 +770,7 @@ fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
     };
 
     // TODO should probably display an actual cursor here.
-    try writer.print("\n{s}: {s}_\n{s}\n", .{
+    try writer.print(term.line_end ++ "{s}: {s}_" ++ term.line_end ++ "{s}" ++ term.line_end, .{
         prompt,
         view_state.entry_buffer[0..view_state.entry_length],
         view_state.entry_error,
@@ -773,71 +784,81 @@ fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
 }
 
 fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
-    try writer.print("view: {any}\n", .{view_state});
-    try writer.print("config: {any}\n", .{config.*});
-    try writer.print("schedule actions: {any}\n", .{schedule_state.actions()});
-    try writer.print("schedule blocks: {any}\n", .{schedule_state.blocks()});
-    try writer.print("\n\nPress C-c to return", .{});
+    try writer.print("view: {any}" ++ term.line_end, .{view_state});
+    try writer.print("config: {any}" ++ term.line_end, .{config.*});
+    try writer.print("schedule actions: {any}" ++ term.line_end, .{schedule_state.actions()});
+    try writer.print("schedule blocks: {any}" ++ term.line_end, .{schedule_state.blocks()});
+    try writer.writeAll(term.line_end ++ term.line_end ++ "Press C-c to return");
 }
 
 const cell_width = 17;
 
-fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell) !void {
-    try writer.print("\x1b[2m│{d:0>2}│\x1b[0m", .{hour});
+fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell, hour_current: bool) !void {
+    const hour_style = if (hour_current)
+        term.style_reset ++ term.style_bold ++ term.style_yellow
+    else
+        term.style_dim;
+    try writer.print(
+        term.style_dim ++ "│{s}{d:0>2}" ++ term.style_reset ++ term.style_dim ++ "│" ++ term.style_reset,
+        .{ hour_style, hour },
+    );
 
     for (cells) |c| {
         try printCell(writer, c, cell_width);
-        try writer.print("\x1b[2m│\x1b[0m", .{});
+        try writer.writeAll(term.style_dim ++ "│" ++ term.style_reset);
     }
 
-    try writer.print("\n", .{});
+    try writer.writeAll(term.line_end);
 }
 
 fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
     const style_code = switch (cell.style) {
-        // TODO extract to term.zig something like this for escape codes by
-        // name?
-        .Action => "\x1b[0m",
-        .Block => "\x1b[2m",
-        .Empty => "\x1b[0m",
+        .Action, .Empty => term.style_reset,
+        .Block => term.style_dim,
     };
 
-    const reset = "\x1b[0m"; // TODO again extract to term.zig kinda thing
-    try writer.writeAll(reset);
+    try writer.writeAll(term.style_reset);
     try writer.writeAll(
-        if (cell.selected) "\x1b[36m>\x1b[0m" else " ",
+        if (cell.selected) term.style_cyan ++ ">" ++ term.style_reset else " ",
     );
 
     try writer.writeAll(style_code);
-    try writer.print("{0s:<[1]} ", .{ cell.label, width });
-    try writer.writeAll(reset);
+    var label_length = @min(cell.label.len, width);
+    // TUI entry is ASCII, but loaded labels may contain multi-byte characters.
+    // Do not leave a partial UTF-8 sequence at the truncation boundary.
+    while (label_length > 0 and label_length < cell.label.len and
+        cell.label[label_length] & 0xc0 == 0x80)
+    {
+        label_length -= 1;
+    }
+    try writer.print("{0s:<[1]} ", .{ cell.label[0..label_length], width });
+    try writer.writeAll(term.style_reset);
 }
 
 fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule) !void {
     if (schedule_state.tasks_count == 0) {
-        try writer.writeAll("No unscheduled tasks.\n");
+        try writer.writeAll("No unscheduled tasks." ++ term.line_end);
         return;
     }
 
     for (schedule_state.tasks(), 0..) |*task, index| {
         try writer.writeAll(
             if (index == view_state.cursor_task_position)
-                "\x1b[36m>\x1b[0m "
+                term.style_cyan ++ ">" ++ term.style_reset ++ " "
             else
                 "  ",
         );
 
-        try writer.print("{s}\n", .{task.name()});
+        try writer.print("{s}" ++ term.line_end, .{task.name()});
     }
 }
 
-fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
+fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config, current: date.Current) !void {
     // unused for now
     _ = config;
-    // TODO needs to change day, won't always be today
     const cells = try grid.display(view_state.*, schedule_state);
 
-    try writer.print("\x1b[2m┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\x1b[0m\n", .{});
+    try writer.writeAll(term.style_dim ++ "┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐" ++ term.style_reset ++ term.line_end);
 
     // TODO is this cells, 0.. necessary? is it better than rows => cells?
     // N.B this itereates over cells AND a range starting from 0.
@@ -845,12 +866,103 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     for (cells, 0..) |hour_cells, index| {
         if (index != 0) { // prints a separator before every row except the
             // first.
-            try writer.print("\x1b[2m├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\x1b[0m\n", .{});
+            try writer.writeAll(term.style_dim ++ "├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤" ++ term.style_reset ++ term.line_end);
         }
-        try row(writer, grid.view_start_hour + index, hour_cells);
+        const hour = grid.view_start_hour + index;
+        const hour_current = view_state.day_view_current == current.day and hour == current.hour;
+        try row(writer, hour, hour_cells, hour_current);
     }
 
-    try writer.print("\x1b[2m└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\x1b[0m\n", .{});
+    try writer.writeAll(term.style_dim ++ "└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘" ++ term.style_reset ++ term.line_end);
+}
+
+test "cell labels fit the grid width" {
+    const cases = [_]struct {
+        label: []const u8,
+        expected: []const u8,
+    }{
+        .{ .label = "", .expected = "                  " },
+        .{ .label = "short", .expected = "short             " },
+        .{ .label = "12345678901234567", .expected = "12345678901234567 " },
+        .{ .label = "12345678901234567890", .expected = "12345678901234567 " },
+        .{ .label = "1234567890123456é", .expected = "1234567890123456  " },
+    };
+
+    for (cases) |case| {
+        var buffer: [256]u8 = undefined;
+        var writer = Io.Writer.fixed(&buffer);
+        try printCell(&writer, .{ .label = case.label, .style = .Empty }, cell_width);
+        try std.testing.expectEqualStrings(
+            term.style_reset ++ " " ++ term.style_reset,
+            writer.buffered()[0 .. term.style_reset.len * 2 + 1],
+        );
+        const label = writer.buffered()[term.style_reset.len * 2 + 1 ..];
+        try std.testing.expectEqualStrings(case.expected, label[0 .. label.len - term.style_reset.len]);
+    }
+}
+
+test "current hour is highlighted independently of the cursor only on today's grid" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    var view: State = .{ .day_view_current = 1, .cursor_grid_position = 0 };
+    const config: Config = .{};
+    var buffer: [32 * 1024]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    const highlight = term.style_bold ++ term.style_yellow;
+
+    try draw(&writer, &view, events, &config, .{ .day = 1, .hour = 9 });
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), highlight ++ "09") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), term.style_cyan ++ ">") != null);
+    try std.testing.expectEqual(@as(u32, 0), view.cursor_grid_position);
+
+    // The next input-triggered redraw updates the hour without moving selection.
+    writer.end = 0;
+    try draw(&writer, &view, events, &config, .{ .day = 1, .hour = 10 });
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), highlight ++ "09") == null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), highlight ++ "10") != null);
+
+    // Other dates and hours outside the grid have no current-hour highlight.
+    const cases = [_]date.Current{
+        .{ .day = 0, .hour = 9 },
+        .{ .day = 2, .hour = 9 },
+        .{ .day = 1, .hour = 0 },
+        .{ .day = 1, .hour = 23 },
+    };
+    for (cases) |current| {
+        writer.end = 0;
+        try draw(&writer, &view, events, &config, current);
+        try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), highlight) == null);
+    }
+}
+
+test "redraw overwrites rows and clears stale content without blanking the screen" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    var view: State = .{ .day_view_current = 0 };
+    const config: Config = .{};
+    var buffer: [32 * 1024]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+
+    try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 9 });
+    const frame = writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, frame, "\x1b[2J") == null);
+    try std.testing.expect(std.mem.endsWith(u8, frame, "\x1b[0m\x1b[J"));
+    var lines = std.mem.splitScalar(u8, frame, '\n');
+    while (lines.next()) |line| {
+        if (lines.index == null) break;
+        try std.testing.expect(std.mem.endsWith(u8, line, "\x1b[K\r"));
+    }
+
+    // Switching to a shorter view must also erase the old grid below it.
+    view.view_current = .task;
+    writer.end = 0;
+    try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 9 });
+    try std.testing.expect(writer.buffered().len < frame.len);
+    try std.testing.expect(std.mem.endsWith(u8, writer.buffered(), "\x1b[0m\x1b[J"));
 }
 
 test "row start and end preserve the current row" {

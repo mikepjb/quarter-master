@@ -1,16 +1,28 @@
 const std = @import("std");
 const epoch = std.time.epoch;
 
-// Calendar days since 1970-01-01. UTC is explicit/local time is assumed.
+// Calendar days since 1970-01-01. Dates and current-hour highlights use UTC.
 pub const last_day = 2932896; // 9999-12-31
 
-pub fn today(io: std.Io) !u32 {
+pub const Current = struct {
+    day: u32,
+    hour: u8,
+};
+
+pub fn current(io: std.Io) !Current {
     const seconds = std.Io.Timestamp.now(io, .real).toSeconds();
     const day = @divFloor(seconds, 86400);
 
     if (day < 0 or day > last_day) return error.InvalidDate;
 
-    return @intCast(day);
+    return .{
+        .day = @intCast(day),
+        .hour = @intCast(@divFloor(@mod(seconds, 86400), 3600)),
+    };
+}
+
+pub fn today(io: std.Io) !u32 {
+    return (try current(io)).day;
 }
 
 pub fn parse(value: []const u8) !u32 {
