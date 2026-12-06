@@ -96,7 +96,7 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
 }
 
 fn consumeCount(view_state: *State, key: Key) bool {
-    const byte = switch(key) {
+    const byte = switch (key) {
         .byte => |value| value,
         else => return false,
     };
@@ -198,20 +198,19 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < grid.cell_count);
 
+    const count = @max(@as(u32, 1), view_state.input_command_count);
+    const row_index = position / grid.columns;
+    const column_index = position % grid.columns;
+
     switch (intent) {
         .move_next => {
-            if (position < grid.cell_count - 1) {
-                view_state.cursor_grid_position += 1;
-            } else {
-                view_state.cursor_grid_position = 0;
-            }
+            view_state.cursor_grid_position =
+                (position + count % grid.cell_count) % grid.cell_count;
         },
         .move_prev => {
-            if (position > 0) {
-                view_state.cursor_grid_position -= 1;
-            } else {
-                view_state.cursor_grid_position = grid.cell_count - 1;
-            }
+            view_state.cursor_grid_position =
+                (position + grid.cell_count - count % grid.cell_count) %
+                grid.cell_count;
         },
         .move_start => {
             view_state.cursor_grid_position =
@@ -222,20 +221,22 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
                 position - position % grid.columns + grid.columns - 1;
         },
         .move_up => {
-            if (position >= grid.columns)
-                view_state.cursor_grid_position -= grid.columns;
+            view_state.cursor_grid_position =
+                position - @min(count, row_index) * grid.columns;
         },
         .move_down => {
-            if (position < grid.cell_count - grid.columns)
-                view_state.cursor_grid_position += grid.columns;
+            const remaining = grid.rows - 1 - row_index;
+            view_state.cursor_grid_position =
+                position + @min(count, remaining) * grid.columns;
         },
         .move_left => {
-            if (position % grid.columns != 0)
-                view_state.cursor_grid_position -= 1;
+            view_state.cursor_grid_position =
+                position - @min(count, column_index);
         },
         .move_right => {
-            if (position % grid.columns < grid.columns - 1)
-                view_state.cursor_grid_position += 1;
+            const remaining = grid.columns - 1 - column_index;
+            view_state.cursor_grid_position =
+                position + @min(count, remaining);
         },
         .move_top => {
             view_state.cursor_grid_position =
@@ -325,15 +326,20 @@ fn performTaskAction(
 ) !bool {
     clampTaskCursor(view_state, schedule_state);
     const position = view_state.cursor_task_position;
+    const count = @max(@as(u32, 1), view_state.input_command_count);
 
     switch (intent) {
         .move_up, .move_prev => {
-            if (position > 0)
-                view_state.cursor_task_position -= 1;
+            view_state.cursor_task_position =
+                position - @min(count, position);
         },
         .move_down, .move_next => {
-            if (position + 1 < schedule_state.tasks_count)
-                view_state.cursor_task_position += 1;
+            if (schedule_state.tasks_count > 0) {
+                const last: u32 = @intCast(schedule_state.tasks_count - 1);
+
+                view_state.cursor_task_position =
+                    position + @min(count, last - position);
+            }
         },
         .move_top, .move_start => {
             view_state.cursor_task_position = 0;
@@ -934,4 +940,37 @@ test "scheduling a task preserves its identity and uses the numeric duration" {
     try std.testing.expectEqualStrings("0915", &action.when.start.time);
     try std.testing.expectEqual(View.default, view.view_current);
     try std.testing.expect(view.dirty);
+}
+
+test "counted grid movement stops at directional boundaries" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    const cases = [_]struct {
+        position: u32,
+        count: u32,
+        intent: Action,
+        expected: u32,
+    }{
+        .{ .position = 0, .count = 12, .intent = .move_down, .expected = 48 },
+        .{ .position = 68, .count = 12, .intent = .move_down, .expected = 68 },
+        .{ .position = 14, .count = 12, .intent = .move_left, .expected = 12 },
+        .{ .position = 14, .count = 12, .intent = .move_right, .expected = 15 },
+        .{ .position = 4, .count = 12, .intent = .move_up, .expected = 0 },
+        .{ .position = 0, .count = 0, .intent = .move_down, .expected = 4 },
+    };
+
+    for (cases) |case| {
+        var view: State = .{
+            .day_view_current = 0,
+            .cursor_grid_position = case.position,
+            .input_command_count = case.count,
+        };
+
+        try performAction(std.testing.io, &view, events, case.intent);
+
+        try std.testing.expectEqual(case.expected, view.cursor_grid_position);
+        try std.testing.expectEqual(@as(u32, 0), view.input_command_count);
+    }
 }
