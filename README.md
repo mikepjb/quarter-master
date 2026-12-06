@@ -34,12 +34,10 @@ zig build # where it will compile to ./zig-out/bin/qm
 
 Suggested order:
 
-1. Add `u` for undo and `Ctrl-r` for redo: centralize reversible schedule edits
-   with bounded history; this is the largest application-logic change.
-2. Handle terminal resize/scroll: add a viewport that keeps selection visible
+1. Handle terminal resize/scroll: add a viewport that keeps selection visible
    and prevents grids taller than the terminal from scrolling on redraw.
-3. Extract UUID generation when useful; reduce `tui.zig` through these changes
-   and cohesive rendering extraction, rather than splitting for line count.
+2. Reduce `tui.zig` through cohesive rendering extraction, rather than splitting
+   for line count.
 
 ## Post improvements
 

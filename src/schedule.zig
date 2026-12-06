@@ -17,6 +17,7 @@
 const std = @import("std");
 const Io = std.Io;
 const date = @import("date.zig");
+const identifier = @import("id.zig");
 
 const actions_name_length_max = 256;
 const actions_amount_max = 4096;
@@ -27,29 +28,7 @@ const tasks_amount_max = 4096;
 const type_length_max = 256;
 const state_file_size_max = 1024 * 1024; // 1mb
 
-pub const Id = [36]u8; // uuid, consider extracting
-
-fn generateId(io: Io) !Id {
-    var bytes: [16]u8 = undefined;
-    try io.randomSecure(&bytes);
-
-    // UUID v4 version and variant bits.
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-    const hex = std.fmt.bytesToHex(bytes, .lower);
-    var id: Id = undefined;
-
-    _ = std.fmt.bufPrint(&id, "{s}-{s}-{s}-{s}-{s}", .{
-        hex[0..8],
-        hex[8..12],
-        hex[12..16],
-        hex[16..20],
-        hex[20..32],
-    }) catch unreachable;
-
-    return id;
-}
+pub const Id = identifier.Id;
 
 const Action = struct {
     id: Id,
@@ -152,7 +131,7 @@ pub const Schedule = struct {
         const end_date = try date.parse(input.when.end.date);
 
         const action = &self.actions_buffer[self.actions_count];
-        action.id = input.id orelse try generateId(io);
+        action.id = input.id orelse try identifier.generate(io);
 
         @memcpy(action.name_buffer[0..input.name.len], input.name);
         action.name_length = @intCast(input.name.len);
@@ -231,7 +210,7 @@ pub const Schedule = struct {
         if (input.type.len > type_length_max) return error.InvalidType;
 
         const block = &self.blocks_buffer[self.blocks_count];
-        block.id = input.id orelse try generateId(io);
+        block.id = input.id orelse try identifier.generate(io);
         block.when = input.when;
 
         @memcpy(block.name_buffer[0..input.name.len], input.name);
@@ -249,7 +228,7 @@ pub const Schedule = struct {
         if (input.name.len > tasks_name_length_max) return error.InvalidName;
 
         const task = &self.tasks_buffer[self.tasks_count];
-        task.id = input.id orelse try generateId(io);
+        task.id = input.id orelse try identifier.generate(io);
 
         @memcpy(task.name_buffer[0..input.name.len], input.name);
         task.name_length = @intCast(input.name.len);
@@ -419,4 +398,59 @@ pub fn writeJson(self: *const Schedule, writer: *Io.Writer) !void {
 
     try json.endObject();
     try writer.writeByte('\n');
+}
+
+test "entropy failure does not create schedule records" {
+    const events = try std.testing.allocator.create(Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    try std.testing.expectError(error.EntropyUnavailable, events.createTask(Io.failing, .{ .name = "task" }));
+    try std.testing.expectError(error.EntropyUnavailable, events.createBlock(Io.failing, .{
+        .name = "block",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    }));
+    try std.testing.expectError(error.EntropyUnavailable, events.createAction(Io.failing, .{
+        .name = "action",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0900".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    }));
+    try std.testing.expectEqual(@as(u64, 0), events.tasks_count);
+    try std.testing.expectEqual(@as(u64, 0), events.blocks_count);
+    try std.testing.expectEqual(@as(u64, 0), events.actions_count);
+}
+
+test "generated ids survive JSON round trips without requiring entropy" {
+    const source = try std.testing.allocator.create(Schedule);
+    defer std.testing.allocator.destroy(source);
+    source.* = .{};
+    const target = try std.testing.allocator.create(Schedule);
+    defer std.testing.allocator.destroy(target);
+    target.* = .{};
+
+    try source.createTask(std.testing.io, .{ .name = "task" });
+    try source.createBlock(std.testing.io, .{
+        .name = "block",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    });
+    try source.createAction(std.testing.io, .{
+        .name = "action",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0900".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    });
+
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    try writeJson(source, &writer);
+    try parse(target, std.testing.allocator, Io.failing, writer.buffered());
+    try std.testing.expectEqual(@as(u64, 1), target.tasks_count);
+    try std.testing.expectEqual(@as(u64, 1), target.blocks_count);
+    try std.testing.expectEqual(@as(u64, 1), target.actions_count);
+    try std.testing.expectEqualDeep(source.tasks()[0].id, target.tasks()[0].id);
+    try std.testing.expectEqualDeep(source.blocks()[0].id, target.blocks()[0].id);
+    try std.testing.expectEqualDeep(source.actions()[0].id, target.actions()[0].id);
 }
