@@ -56,6 +56,26 @@ pub fn text(day: u32) [10]u8 {
     return buffer;
 }
 
+pub fn weekday(day: u32) []const u8 {
+    std.debug.assert(day <= last_day);
+
+    const names = [_][]const u8{
+        "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+    };
+
+    // Day zero, 1970-01-01 was Thursday.
+    return names[(day + 4) % 7];
+}
+
+test "weekday follow the epoch and leap-day arithmetic" {
+    try std.testing.expectEqualStrings("Thu", weekday(0));
+    try std.testing.expectEqualStrings("Sun", weekday(3));
+    try std.testing.expectEqualStrings(
+        "Sun",
+        weekday(try parse("2026-12-06")),
+    );
+}
+
 test "calendar arithmetic crosses leap, month and year boundaries" {
     const leap = try parse("2024-02-28");
     try std.testing.expectEqualStrings("2024-02-29", &text(leap + 1));

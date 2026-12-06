@@ -671,8 +671,21 @@ fn scheduleSelectedTask(
 }
 
 fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
-    // Not sure what this does yet
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
+
+    const title = switch(view_state.view_current) {
+        .default => "Schedule",
+        .task => "Unscheduled Tasks",
+        .debug => "Debug",
+    };
+
+    try writer.print("\x1b[1m{s} {s}\x1b[0m\n\x1b[2m{s}\x1b[0m\n\n",
+        .{
+            date.weekday(view_state.day_view_current),
+            date.text(view_state.day_view_current),
+            title,
+        },
+    );
 
     switch (view_state.view_current) {
         .default => try drawGrid(writer, view_state, schedule_state, config),
@@ -681,6 +694,10 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     }
 
     try drawInputUI(writer, view_state);
+
+    if (view_state.notice.len != 0) {
+        try writer.print("\n{s}\n", .{view_state.notice});
+    }
 
     if (view_state.save_error.len != 0) {
         try writer.print(
@@ -712,10 +729,6 @@ fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
             view_state.entry_quarters * 15,
         });
     }
-
-    if (view_state.notice.len != 0) {
-        try writer.print("\n{s}\n", .{view_state.notice});
-    }
 }
 
 fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
@@ -729,11 +742,11 @@ fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: *
 const cell_width = 17;
 
 fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell) !void {
-    try writer.print("│{d:0>2}│", .{hour});
+    try writer.print("\x1b[2m│{d:0>2}│\x1b[0m", .{hour});
 
     for (cells) |c| {
         try printCell(writer, c, cell_width);
-        try writer.print("│", .{});
+        try writer.print("\x1b[2m│\x1b[0m", .{});
     }
 
     try writer.print("\n", .{});
@@ -760,8 +773,6 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
 }
 
 fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule) !void {
-    try writer.writeAll("Unscheduled Tasks\n\n");
-
     if (schedule_state.tasks_count == 0) {
         try writer.writeAll("No unscheduled tasks.\n");
         return;
@@ -785,8 +796,7 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     // TODO needs to change day, won't always be today
     const cells = try grid.display(view_state.*, schedule_state);
 
-    try writer.print("{s}\n\n", .{date.text(view_state.day_view_current)});
-    try writer.print("┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\n", .{});
+    try writer.print("\x1b[2m┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐\x1b[0m\n", .{});
 
     // TODO is this cells, 0.. necessary? is it better than rows => cells?
     // N.B this itereates over cells AND a range starting from 0.
@@ -794,12 +804,12 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     for (cells, 0..) |hour_cells, index| {
         if (index != 0) { // prints a separator before every row except the
             // first.
-            try writer.print("├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\n", .{});
+            try writer.print("\x1b[2m├──┼───────────────────┼───────────────────┼───────────────────┼───────────────────┤\x1b[0m\n", .{});
         }
         try row(writer, grid.view_start_hour + index, hour_cells);
     }
 
-    try writer.print("└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\n", .{});
+    try writer.print("\x1b[2m└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘\x1b[0m\n", .{});
 }
 
 test "row start and end preserve the current row" {
