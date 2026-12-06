@@ -313,8 +313,18 @@ fn performTaskAction(
             }
         },
         .move_left, .move_right => {},
-        .delete, .create_action => {
-            // TODO implement!
+        .delete => {
+            if (position < schedule_state.tasks_count) {
+                const id = schedule_state.tasks()[position].id;
+
+                if (schedule_state.deleteTask(id))
+                    view_state.dirty = true;
+
+                clampTaskCursor(view_state, schedule_state);
+            }
+        },
+        .create_action => {
+            // no-op
         },
         else => return false,
     }
@@ -776,4 +786,28 @@ test "row start and end preserve the current row" {
             view.cursor_grid_position,
         );
     }
+}
+
+test "deleting the last task clamps selection and preserves the grid cursor" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    try events.createTask(std.testing.io, .{ .name = "keep" });
+    try events.createTask(std.testing.io, .{ .name = "remove" });
+
+    var view: State = .{
+        .day_view_current = 0,
+        .view_current = .task,
+        .cursor_task_position = 1,
+        .cursor_grid_position = 21,
+    };
+
+    try performAction(std.testing.io, &view, events, .delete);
+
+    try std.testing.expectEqual(@as(u64, 1), events.tasks_count);
+    try std.testing.expectEqualStrings("keep", events.tasks()[0].name());
+    try std.testing.expectEqual(@as(u32, 0), view.cursor_task_position);
+    try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+    try std.testing.expect(view.dirty);
 }

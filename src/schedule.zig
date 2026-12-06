@@ -188,18 +188,16 @@ pub const Schedule = struct {
     }
 
     pub fn deleteTask(self: *Schedule, id: Id) bool {
-        for (self.task_buffer[0..self.task_count], 0..) |*action, index| {
-            // TODO lookup will optimise this iteration and DLL?
+        for (self.tasks_buffer[0..self.tasks_count], 0..) |*action, index| {
             if (!std.mem.eql(u8, &action.id, &id)) continue;
 
-            // shift remaining records
             var next = index;
-            while (next + 1 < self.task_count) : (next += 1) {
-                self.task_buffer[next] = self.task_buffer[next + 1];
+            while (next + 1 < self.tasks_count) : (next += 1) {
+                self.tasks_buffer[next] = self.tasks_buffer[next + 1];
             }
 
-            self.task_count -= 1;
-            self.task_buffer[self.task_count] = undefined;
+            self.tasks_count -= 1;
+            self.tasks_buffer[self.tasks_count] = undefined;
             return true;
         }
 
