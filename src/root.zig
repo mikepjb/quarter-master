@@ -10,6 +10,7 @@ pub const date = @import("date.zig");
 
 test {
     _ = @import("tui.zig");
+    _ = @import("tui/input.zig");
     _ = @import("grid.zig");
     _ = @import("schedule.zig");
     _ = @import("date.zig");

@@ -32,13 +32,16 @@ zig build # where it will compile to ./zig-out/bin/qm
 
 ## Potential Improvements
 
-Suggested order (terminal-code extraction and basic flicker reduction are done):
+Suggested order:
 
-1. Extract input handling from `tui.zig`: separate key decoding and text editing
-   before adding more key-driven features.
-2. Add `u` for undo and `Ctrl-r` for redo: centralize reversible schedule edits
+1. Add `u` for undo and `Ctrl-r` for redo: centralize reversible schedule edits
    with bounded history; this is the largest application-logic change.
-3. Handle terminal resize/scroll: add a viewport that keeps selection visible
+2. Handle terminal resize/scroll: add a viewport that keeps selection visible
    and prevents grids taller than the terminal from scrolling on redraw.
-4. Extract UUID generation when useful; reduce `tui.zig` through these changes
+3. Extract UUID generation when useful; reduce `tui.zig` through these changes
    and cohesive rendering extraction, rather than splitting for line count.
+
+## Post improvements
+
+- explore whether we can send the schedule/actions etc to an android app (that
+  we create) that is a simpler read-only view via something like bluetooth.

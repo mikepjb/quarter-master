@@ -7,56 +7,13 @@ const Config = @import("config.zig").Config;
 const schedule = @import("schedule.zig");
 const grid = @import("grid.zig");
 const term = @import("term.zig");
+const input = @import("tui/input.zig");
 
 // TODO tidy up with overall state import, public interface needs restricting.
 const View = @import("state.zig").View;
 const State = @import("state.zig").State;
 
-const Key = union(enum) {
-    byte: u8,
-    up,
-    down,
-    left,
-    right,
-    delete,
-    q,
-    ignored, // pass-through for keys we don't care about
-};
-
-const Action = enum {
-    none,
-    quit,
-    move_next,
-    move_prev,
-    move_start,
-    move_end,
-    move_up,
-    move_down,
-    move_left,
-    move_right,
-    move_top,
-    move_bottom,
-    mark_g_prefix,
-    unmark_g_prefix,
-    previous_day,
-    next_day,
-    today,
-    reset,
-    view_debug,
-    view_task_list,
-    delete, // delete_action
-    delete_block,
-    create_action,
-    create_block,
-    create_task,
-};
-
-const InputAction = enum {
-    none,
-    insert,
-    complete, // input completed, create task/action et cetera
-    quit, // exit input UI
-};
+const Action = input.Action;
 
 pub fn run(allocator: std.mem.Allocator, io: Io, config: *const Config) !void {
     var view_state = try State.init(io);
@@ -96,35 +53,6 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     output.interface.flush() catch {};
 }
 
-fn consumeCount(view_state: *State, key: Key) bool {
-    const byte = switch (key) {
-        .byte => |value| value,
-        else => return false,
-    };
-
-    if (byte < '0' or byte > '9') return false;
-
-    if (byte == '0' and view_state.input_command_count == 0)
-        return false;
-
-    const digit: u32 = byte - '0';
-    const maximum: u32 = 65_535;
-
-    if (view_state.input_command_count > (maximum - digit) / 10) {
-        view_state.input_command_count = 0;
-        view_state.input_pending_g = false;
-        view_state.notice = "Count is too large";
-        return true;
-    }
-
-    view_state.input_command_count =
-        view_state.input_command_count * 10 + digit;
-
-    view_state.input_pending_g = false;
-    view_state.notice = "";
-    return true;
-}
-
 fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_state: *schedule.Schedule, config: *const Config) !void {
     // Stage the entire frame before writing, including frames larger than the
     // stdout buffer. Frame size is bounded by the schedule's record/name limits.
@@ -140,7 +68,7 @@ fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_
         try output.interface.writeAll(frame.written());
         try output.interface.flush();
 
-        const key = try readKey(io) orelse {
+        const key = try input.readKey(io, Io.File.stdin()) orelse {
             // TODO Is saving on EOF necessary if we capture C-d?
             if (view_state.dirty) {
                 try schedule.save(
@@ -154,15 +82,21 @@ fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_
         };
 
         // Avoid triggering actions when we are in entry mode.
-        if (view_state.entry_mode != .none) {
-            try handleEntryKey(view_state, schedule_state, io, key);
+        if (view_state.entry.mode != .none) {
+            if (view_state.entry.handleKey(key) == .submit)
+                try submitEntry(view_state, schedule_state, io);
             continue;
         }
 
-        // Numerical prefix handling
-        if (consumeCount(view_state, key)) continue;
+        switch (view_state.commands.consumeCount(key)) {
+            .ignored => {},
+            .consumed, .overflow => |result| {
+                view_state.notice = if (result == .overflow) "Count is too large" else "";
+                continue;
+            },
+        }
 
-        const intent = actionForKey(view_state, schedule_state, key);
+        const intent = view_state.commands.actionForKey(key);
 
         if (intent == .quit) {
             if (view_state.dirty) {
@@ -191,8 +125,8 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     // always unmark g-prefix after any action completes
     defer {
         if (intent != .mark_g_prefix) {
-            view_state.input_pending_g = false;
-            view_state.input_command_count = 0;
+            view_state.commands.pending_g = false;
+            view_state.commands.count = 0;
         }
     }
 
@@ -206,7 +140,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < grid.cell_count);
 
-    const count = @max(@as(u32, 1), view_state.input_command_count);
+    const count = @max(@as(u32, 1), view_state.commands.count);
     const row_index = position / grid.columns;
     const column_index = position % grid.columns;
 
@@ -255,8 +189,8 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
                 (grid.cell_count - grid.columns) +
                 view_state.cursor_grid_position % 4;
         },
-        .mark_g_prefix => view_state.input_pending_g = true,
-        .unmark_g_prefix => view_state.input_pending_g = false,
+        .mark_g_prefix => view_state.commands.pending_g = true,
+        .unmark_g_prefix => view_state.commands.pending_g = false,
         .previous_day => {
             if (view_state.day_view_current > 0)
                 view_state.day_view_current -= 1;
@@ -270,19 +204,11 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         },
         .create_action => {
             if (view_state.view_current != .default) return;
-            view_state.entry_mode = .action;
-            view_state.entry_length = 0;
-            view_state.entry_error = "";
-            view_state.entry_quarters =
-                @max(@as(u32, 1), view_state.input_command_count);
+            view_state.entry.begin(.action, @max(@as(u32, 1), view_state.commands.count));
         },
         .create_block => {
             if (view_state.view_current != .default) return;
-            view_state.entry_mode = .block;
-            view_state.entry_length = 0;
-            view_state.entry_error = "";
-            view_state.entry_quarters =
-                @max(@as(u32, 1), view_state.input_command_count);
+            view_state.entry.begin(.block, @max(@as(u32, 1), view_state.commands.count));
         },
         .delete => {
             if (view_state.view_current != .default) return;
@@ -310,16 +236,14 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         },
         .create_task => {
             if (view_state.view_current != .default) return;
-            view_state.entry_mode = .task;
-            view_state.entry_length = 0;
-            view_state.entry_error = "";
+            view_state.entry.begin(.task, 1);
         },
         .view_debug => view_state.view_current = .debug,
         .view_task_list => view_state.view_current = .task,
         .reset => {
             view_state.view_current = .default;
-            view_state.input_pending_g = false;
-            view_state.input_command_count = 0;
+            view_state.commands.pending_g = false;
+            view_state.commands.count = 0;
         },
         .none => {},
         .quit => unreachable,
@@ -334,7 +258,7 @@ fn performTaskAction(
 ) !bool {
     clampTaskCursor(view_state, schedule_state);
     const position = view_state.cursor_task_position;
-    const count = @max(@as(u32, 1), view_state.input_command_count);
+    const count = @max(@as(u32, 1), view_state.commands.count);
 
     switch (intent) {
         .move_up, .move_prev => {
@@ -452,12 +376,12 @@ fn cursorRange(view_state: *const State) !CursorRange {
         return error.InvalidPosition;
 
     const remaining = grid.cell_count - position;
-    if (view_state.entry_quarters == 0 or
-        view_state.entry_quarters > remaining)
+    if (view_state.entry.quarters == 0 or
+        view_state.entry.quarters > remaining)
         return error.InvalidDuration;
 
     const start = grid.view_start_hour * 60 + position * 15;
-    const end = start + view_state.entry_quarters * 15;
+    const end = start + view_state.entry.quarters * 15;
 
     return .{
         .start = timeText(start),
@@ -477,205 +401,38 @@ fn clampTaskCursor(view_state: *State, schedule_state: *const schedule.Schedule)
 }
 
 fn submitEntry(view_state: *State, schedule_state: *schedule.Schedule, io: Io) !void {
-    const name = std.mem.trim(
-        u8,
-        view_state.entry_buffer[0..view_state.entry_length],
-        " ",
-    );
+    const entry = &view_state.entry;
+    const name = std.mem.trim(u8, entry.buffer[0..entry.length], " ");
 
     if (name.len == 0) {
-        view_state.entry_error = "Entry a name"; // TODO this isn't really an
-        // error? Display? have 2 vars?
+        entry.error_message = "Entry a name";
         return;
     }
 
-    switch (view_state.entry_mode) {
+    switch (entry.mode) {
         .task => {
             schedule_state.createTask(io, .{ .name = name }) catch |err| {
-                view_state.entry_error = @errorName(err);
+                entry.error_message = @errorName(err);
                 return;
             };
         },
         .block => {
             createCursorBlock(view_state, schedule_state, io, name) catch |err| {
-                view_state.entry_error = @errorName(err);
+                entry.error_message = @errorName(err);
                 return;
             };
         },
         .action => {
             createCursorAction(view_state, schedule_state, io, name) catch |err| {
-                view_state.entry_error = @errorName(err);
+                entry.error_message = @errorName(err);
                 return;
             };
         },
         .none => return,
     }
 
-    view_state.entry_mode = .none;
-    view_state.entry_length = 0;
-    view_state.entry_error = "";
+    entry.close();
     view_state.dirty = true;
-}
-
-// handleEntryKey reads a key press and stores it in the entry_buffer until
-// enter is pressed at which point it will write either an action or task using
-// the current cursor location as reference.
-fn handleEntryKey(view_state: *State, schedule_state: *schedule.Schedule, io: Io, key: Key) !void {
-    const byte = switch (key) {
-        .byte => |value| value,
-        else => return,
-    };
-
-    switch (byte) {
-        '\r', '\n' => {
-            try submitEntry(view_state, schedule_state, io);
-        },
-        0x1b, 0x03 => {
-            view_state.entry_mode = .none;
-            view_state.entry_length = 0;
-            view_state.entry_error = "";
-        },
-        8, 127 => {
-            if (view_state.entry_length > 0)
-                view_state.entry_length -= 1;
-            view_state.entry_error = "";
-        },
-        0x17 => { // Ctrl-W
-            // remove whitespace
-            while (view_state.entry_length > 0 and
-                view_state.entry_buffer[view_state.entry_length - 1] == ' ')
-            {
-                view_state.entry_length -= 1;
-            }
-
-            // then all non-whitespace but no more after that
-            while (view_state.entry_length > 0 and
-                view_state.entry_buffer[view_state.entry_length - 1] != ' ')
-            {
-                view_state.entry_length -= 1;
-            }
-
-            view_state.entry_error = "";
-        },
-        32...126 => { // Printable ASCII
-            if (view_state.entry_length == view_state.entry_buffer.len) {
-                view_state.entry_error = "Name is too long";
-                return;
-            }
-
-            view_state.entry_buffer[view_state.entry_length] = byte;
-            view_state.entry_length += 1;
-            view_state.entry_error = "";
-        },
-        else => {},
-    }
-
-    // typing as a small state machine
-    // entry
-    // escape/ctrl+c
-    // backspace
-    // printable character
-    // arrows/other controls (ignored for now) + incl. ctrl + w backward word!
-}
-
-fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, key: Key) Action {
-    _ = schedule_state;
-
-    if (view_state.input_pending_g) {
-        return switch (key) {
-            .byte => |byte| switch (byte) {
-                'g' => .move_top,
-                else => .unmark_g_prefix,
-            },
-            else => .unmark_g_prefix,
-        };
-    }
-
-    return switch (key) {
-        .left => .move_left,
-        .down => .move_down,
-        .up => .move_up,
-        .right => .move_right,
-        .byte => |byte| switch (byte) {
-            '\r', '\n' => .create_action,
-            's' => .create_block,
-            'c' => .create_task,
-            'q' => .quit,
-            '0' => .move_start,
-            '$' => .move_end,
-            'w' => .move_next,
-            'b' => .move_prev,
-            'h' => .move_left,
-            'j' => .move_down,
-            'k' => .move_up,
-            'l' => .move_right,
-            '[' => .previous_day,
-            ']' => .next_day,
-            'd' => .delete,
-            'D' => .delete_block,
-            'v' => .view_debug,
-            't' => .view_task_list,
-            'g' => .mark_g_prefix,
-            'G' => .move_bottom,
-            0x07 => .today, // Ctrl + G
-            0x03 => .reset, // Ctrl + C
-            else => .none,
-        },
-        else => .none,
-    };
-}
-
-fn readKey(io: Io) !?Key {
-    const first = try readByte(io, false) orelse return null;
-    if (first != 0x1b) return .{ .byte = first };
-
-    const second = try readByte(io, true) orelse return .{ .byte = 0x1b };
-
-    if (second == 0x11 or second == 0x03) return .{ .byte = second };
-    if (second != '[' and second != 'O') return .ignored;
-
-    var sequence: [8]u8 = undefined;
-    for (&sequence, 0..) |*byte, i| {
-        byte.* = try readByte(io, true) orelse return .ignored;
-
-        if (byte.* == 0x11 or byte.* == 0x03)
-            return .{ .byte = byte.* };
-
-        if (byte.* >= 0x40 and byte.* <= 0x7e)
-            return decodeSequence(sequence[0 .. i + 1]);
-    }
-    return .ignored;
-}
-
-fn decodeSequence(sequence: []const u8) Key {
-    if (std.mem.eql(u8, sequence, "3~")) return .delete;
-    if (sequence.len != 1) return .ignored;
-
-    return switch (sequence[0]) {
-        'A' => .up,
-        'B' => .down,
-        'C' => .right,
-        'D' => .left,
-        else => .ignored,
-    };
-}
-
-fn readByte(io: Io, timed: bool) !?u8 {
-    if (timed) {
-        var fds = [_]posix.pollfd{.{ .fd = 0, .events = posix.POLL.IN, .revents = 0 }};
-        const result = try posix.poll(&fds, 50);
-        if (result == 0) return null;
-    }
-
-    var byte: [1]u8 = undefined;
-
-    while (true) {
-        const count = Io.File.stdin().readStreaming(io, &.{&byte}) catch |err| switch (err) {
-            error.EndOfStream => return null,
-            else => return err,
-        };
-        if (count != 0) return byte[0];
-    }
 }
 
 fn scheduleSelectedTask(
@@ -685,13 +442,13 @@ fn scheduleSelectedTask(
 ) !void {
     if (view_state.cursor_task_position >= schedule_state.tasks_count) return;
 
-    view_state.entry_quarters =
-        @max(@as(u32, 1), view_state.input_command_count);
+    view_state.entry.quarters =
+        @max(@as(u32, 1), view_state.commands.count);
     const range = try cursorRange(view_state);
 
     const cells = try grid.display(view_state.*, schedule_state);
     const first = view_state.cursor_grid_position;
-    const end = first + view_state.entry_quarters;
+    const end = first + view_state.entry.quarters;
 
     for (first..end) |position| {
         if (cells[position / grid.columns][position % grid.columns].action_id != null)
@@ -760,9 +517,10 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
 }
 
 fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
-    if (view_state.entry_mode == .none) return;
+    const entry = &view_state.entry;
+    if (entry.mode == .none) return;
 
-    const prompt = switch (view_state.entry_mode) {
+    const prompt = switch (entry.mode) {
         .task => "New task",
         .action => "New action",
         .block => "New scheduled time block",
@@ -772,13 +530,13 @@ fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
     // TODO should probably display an actual cursor here.
     try writer.print(term.line_end ++ "{s}: {s}_" ++ term.line_end ++ "{s}" ++ term.line_end, .{
         prompt,
-        view_state.entry_buffer[0..view_state.entry_length],
-        view_state.entry_error,
+        entry.buffer[0..entry.length],
+        entry.error_message,
     });
 
-    if (view_state.entry_mode != .task) {
+    if (entry.mode != .task) {
         try writer.print(" ({d} minutes)", .{
-            view_state.entry_quarters * 15,
+            entry.quarters * 15,
         });
     }
 }
@@ -874,6 +632,45 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     }
 
     try writer.writeAll(term.style_dim ++ "└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘" ++ term.style_reset ++ term.line_end);
+}
+
+test "entry submission preserves text on failure and closes only on success" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    var view: State = .{
+        .day_view_current = 0,
+        .cursor_grid_position = grid.cell_count - 1,
+        .commands = .{ .count = 2 },
+    };
+
+    try performAction(std.testing.io, &view, events, .create_action);
+    try std.testing.expectEqual(@as(u32, 0), view.commands.count);
+    try std.testing.expectEqual(@as(u32, 2), view.entry.quarters);
+    _ = view.entry.handleKey(.{ .byte = ' ' });
+    try submitEntry(&view, events, std.testing.io);
+    try std.testing.expectEqualStrings("Entry a name", view.entry.error_message);
+    try std.testing.expectEqual(.action, view.entry.mode);
+    try std.testing.expect(!view.dirty);
+
+    for (" write tests  ") |byte| _ = view.entry.handleKey(.{ .byte = byte });
+    try std.testing.expectEqual(.submit, view.entry.handleKey(.{ .byte = '\r' }));
+    try std.testing.expectEqual(@as(u64, 0), events.actions_count);
+    try submitEntry(&view, events, std.testing.io);
+    try std.testing.expectEqualStrings("InvalidDuration", view.entry.error_message);
+    try std.testing.expectEqualStrings("  write tests  ", view.entry.buffer[0..view.entry.length]);
+    try std.testing.expectEqual(.action, view.entry.mode);
+    try std.testing.expect(!view.dirty);
+
+    view.cursor_grid_position = 0;
+    try submitEntry(&view, events, std.testing.io);
+    try std.testing.expectEqual(@as(u64, 1), events.actions_count);
+    try std.testing.expectEqualStrings("write tests", events.actions()[0].name());
+    try std.testing.expectEqualStrings("0430", &events.actions()[0].when.end.time);
+    try std.testing.expectEqual(.none, view.entry.mode);
+    try std.testing.expectEqual(@as(u16, 0), view.entry.length);
+    try std.testing.expectEqualStrings("", view.entry.error_message);
+    try std.testing.expect(view.dirty);
 }
 
 test "cell labels fit the grid width" {
@@ -1038,7 +835,7 @@ test "scheduling a task preserves its identity and uses the numeric duration" {
         .day_view_current = try date.parse("2026-06-04"),
         .view_current = .task,
         .cursor_grid_position = 21, // 09:15
-        .input_command_count = 3,
+        .commands = .{ .count = 3 },
     };
 
     try performAction(std.testing.io, &view, events, .create_action);
@@ -1077,12 +874,12 @@ test "counted grid movement stops at directional boundaries" {
         var view: State = .{
             .day_view_current = 0,
             .cursor_grid_position = case.position,
-            .input_command_count = case.count,
+            .commands = .{ .count = case.count },
         };
 
         try performAction(std.testing.io, &view, events, case.intent);
 
         try std.testing.expectEqual(case.expected, view.cursor_grid_position);
-        try std.testing.expectEqual(@as(u32, 0), view.input_command_count);
+        try std.testing.expectEqual(@as(u32, 0), view.commands.count);
     }
 }
