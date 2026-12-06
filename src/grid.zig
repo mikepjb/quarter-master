@@ -100,7 +100,8 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
             grid[position / columns][position % columns] = .{
                 .label = if (instant == start) action.name() else "-",
                 .style = .Action,
-                .action_id = action.id
+                .action_id = action.id,
+                .block_id = grid[position / columns][position % columns].block_id
             };
         }
     }

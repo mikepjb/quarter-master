@@ -31,7 +31,7 @@ pub const State = struct {
 
     // multi-stage input state
     input_pending_g: bool = false,
-    input_command_count: u32 = 1,
+    input_command_count: u32 = 0,
 
     dirty: bool = false, // whether this has been modified and in-theory does
                          // not match what is on disk.

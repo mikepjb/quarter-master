@@ -43,7 +43,8 @@ const Action = enum {
     reset,
     view_debug,
     view_task_list,
-    delete,
+    delete, // delete_action
+    delete_block,
     create_action,
     create_block,
     create_task,
@@ -94,6 +95,35 @@ fn restoreTerminal(io: Io, tty: posix.fd_t, saved: posix.termios) void {
     output.interface.flush() catch {};
 }
 
+fn consumeCount(view_state: *State, key: Key) bool {
+    const byte = switch(key) {
+        .byte => |value| value,
+        else => return false,
+    };
+
+    if (byte < '0' or byte > '9') return false;
+
+    if (byte == '0' and view_state.input_command_count == 0)
+        return false;
+
+    const digit: u32 = byte - '0';
+    const maximum: u32 = 65_535;
+
+    if (view_state.input_command_count > (maximum - digit) / 10) {
+        view_state.input_command_count = 0;
+        view_state.input_pending_g = false;
+        view_state.notice = "Count is too large";
+        return true;
+    }
+
+    view_state.input_command_count =
+        view_state.input_command_count * 10 + digit;
+
+    view_state.input_pending_g = false;
+    view_state.notice = "";
+    return true;
+}
+
 fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, config: *const Config) !void {
     while (true) {
         var buffer: [4096]u8 = undefined;
@@ -122,15 +152,7 @@ fn eventLoop(io: Io, view_state: *State, schedule_state: *schedule.Schedule, con
         }
 
         // Numerical prefix handling
-        switch (key) {
-            .byte => |byte| {
-                if (byte >= '1' and byte <= '9') {
-                    view_state.input_command_count = byte - '0';
-                    continue;
-                }
-            },
-            else => {},
-        }
+        if (consumeCount(view_state, key)) continue;
 
         const intent = actionForKey(view_state, schedule_state, key);
 
@@ -162,7 +184,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     defer {
         if (intent != .mark_g_prefix) {
             view_state.input_pending_g = false;
-            view_state.input_command_count = 1;
+            view_state.input_command_count = 0;
         }
     }
 
@@ -242,14 +264,16 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.entry_mode = .action;
             view_state.entry_length = 0;
             view_state.entry_error = "";
-            view_state.entry_quarters = view_state.input_command_count;
+            view_state.entry_quarters =
+                @max(@as(u32, 1), view_state.input_command_count);
         },
         .create_block => {
             if (view_state.view_current != .default) return;
             view_state.entry_mode = .block;
             view_state.entry_length = 0;
             view_state.entry_error = "";
-            view_state.entry_quarters = view_state.input_command_count;
+            view_state.entry_quarters =
+                @max(@as(u32, 1), view_state.input_command_count);
         },
         .delete => {
             if (view_state.view_current != .default) return;
@@ -260,7 +284,15 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             if (cell.action_id) |id| {
                 if (schedule_state.deleteAction(id))
                     view_state.dirty = true;
-            } else if (cell.block_id) |id| { // else if important here, we don't
+            }
+        },
+        .delete_block => {
+            if (view_state.view_current != .default) return;
+
+            const cells = try grid.display(view_state.*, schedule_state);
+            const cell = cells[position / grid.columns][position % grid.columns];
+
+            if (cell.block_id) |id| { // else if important here, we don't
                 // want to delete BOTH
                 // unintentionally.
                 if (schedule_state.deleteBlock(id))
@@ -278,7 +310,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
         .reset => {
             view_state.view_current = .default;
             view_state.input_pending_g = false;
-            view_state.input_command_count = 1;
+            view_state.input_command_count = 0;
         },
         .none => {},
         .quit => unreachable,
@@ -566,6 +598,7 @@ fn actionForKey(view_state: *State, schedule_state: *const schedule.Schedule, ke
             '[' => .previous_day,
             ']' => .next_day,
             'd' => .delete,
+            'D' => .delete_block,
             'v' => .view_debug,
             't' => .view_task_list,
             'g' => .mark_g_prefix,
@@ -638,7 +671,8 @@ fn scheduleSelectedTask(
 ) !void {
     if (view_state.cursor_task_position >= schedule_state.tasks_count) return;
 
-    view_state.entry_quarters = view_state.input_command_count;
+    view_state.entry_quarters =
+        @max(@as(u32, 1), view_state.input_command_count);
     const range = try cursorRange(view_state);
 
     const cells = try grid.display(view_state.*, schedule_state);
@@ -673,13 +707,14 @@ fn scheduleSelectedTask(
 fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     try writer.writeAll("\x1b[?25l\x1b[H\x1b[2J");
 
-    const title = switch(view_state.view_current) {
+    const title = switch (view_state.view_current) {
         .default => "Schedule",
         .task => "Unscheduled Tasks",
         .debug => "Debug",
     };
 
-    try writer.print("\x1b[1m{s} {s}\x1b[0m\n\x1b[2m{s}\x1b[0m\n\n",
+    try writer.print(
+        "\x1b[1m{s} {s}\x1b[0m\n\x1b[2m{s}\x1b[0m\n\n",
         .{
             date.weekday(view_state.day_view_current),
             date.text(view_state.day_view_current),
