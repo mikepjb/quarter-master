@@ -235,7 +235,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             }
         },
         .create_task => {
-            if (view_state.view_current != .default) return;
+            if (view_state.view_current == .debug) return;
             view_state.entry.begin(.task, 1);
         },
         .view_debug => view_state.view_current = .debug,
@@ -797,6 +797,41 @@ test "row start and end preserve the current row" {
             case.end,
             view.cursor_grid_position,
         );
+    }
+}
+
+test "c creates tasks from empty and populated task lists" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    var view: State = .{
+        .day_view_current = 0,
+        .view_current = .task,
+        .cursor_grid_position = 21,
+    };
+
+    for (0..2) |index| {
+        const intent = view.commands.actionForKey(.{ .byte = 'c' });
+        try performAction(std.testing.io, &view, events, intent);
+        try std.testing.expectEqual(.task, view.entry.mode);
+
+        // Empty submissions keep the prompt open without creating a task.
+        try submitEntry(&view, events, std.testing.io);
+        try std.testing.expectEqual(@as(u64, @intCast(index)), events.tasks_count);
+        try std.testing.expectEqual(.task, view.entry.mode);
+        try std.testing.expectEqualStrings("Entry a name", view.entry.error_message);
+
+        for ("new task") |byte| _ = view.entry.handleKey(.{ .byte = byte });
+        try std.testing.expectEqual(.submit, view.entry.handleKey(.{ .byte = '\r' }));
+        try submitEntry(&view, events, std.testing.io);
+
+        try std.testing.expectEqual(@as(u64, @intCast(index + 1)), events.tasks_count);
+        try std.testing.expectEqualStrings("new task", events.tasks()[index].name());
+        try std.testing.expectEqual(.none, view.entry.mode);
+        try std.testing.expectEqual(View.task, view.view_current);
+        try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+        try std.testing.expect(view.dirty);
     }
 }
 
