@@ -7,6 +7,7 @@ pub const last_day = 2932896; // 9999-12-31
 pub const Current = struct {
     day: u32,
     hour: u8,
+    minute: u8 = 0,
 };
 
 pub fn current(io: std.Io) !Current {
@@ -18,6 +19,7 @@ pub fn current(io: std.Io) !Current {
     return .{
         .day = @intCast(day),
         .hour = @intCast(@divFloor(@mod(seconds, 86400), 3600)),
+        .minute = @intCast(@divFloor(@mod(seconds, 3600), 60)),
     };
 }
 
