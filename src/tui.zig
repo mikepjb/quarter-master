@@ -283,6 +283,7 @@ fn performTaskAction(
             }
         },
         .move_left, .move_right => {},
+        .view_task_list => view_state.view_current = .default,
         .delete => {
             if (position < schedule_state.tasks_count) {
                 const id = schedule_state.tasks()[position].id;
@@ -797,6 +798,26 @@ test "row start and end preserve the current row" {
             view.cursor_grid_position,
         );
     }
+}
+
+test "t toggles between the grid and task list without moving the grid cursor" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    var view: State = .{
+        .day_view_current = 0,
+        .cursor_grid_position = 21,
+    };
+    const intent = view.commands.actionForKey(.{ .byte = 't' });
+
+    try performAction(std.testing.io, &view, events, intent);
+    try std.testing.expectEqual(View.task, view.view_current);
+    try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+
+    try performAction(std.testing.io, &view, events, intent);
+    try std.testing.expectEqual(View.default, view.view_current);
+    try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
 }
 
 test "deleting the last task clamps selection and preserves the grid cursor" {
