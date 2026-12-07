@@ -81,6 +81,8 @@ fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_
             return;
         };
 
+        if (handleHelpKey(view_state, key)) continue;
+
         // Avoid triggering actions when we are in entry mode.
         if (view_state.entry.mode != .none) {
             if (view_state.entry.handleKey(key) == .submit)
@@ -118,6 +120,18 @@ fn eventLoop(allocator: std.mem.Allocator, io: Io, view_state: *State, schedule_
         }
 
         try performAction(io, view_state, schedule_state, intent);
+    }
+}
+
+// Help is global: intercept it before entry editing, counts, and g prefixes.
+fn handleHelpKey(view_state: *State, key: input.Key) bool {
+    switch (key) {
+        .byte => |byte| {
+            if (byte != '?') return false;
+            view_state.help_visible = !view_state.help_visible;
+            return true;
+        },
+        else => return false,
     }
 }
 
@@ -514,7 +528,25 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
         );
     }
 
+    if (view_state.help_visible) try drawKeybindings(writer);
+
     try writer.writeAll(term.frame_end);
+}
+
+fn drawKeybindings(writer: *Io.Writer) !void {
+    try writer.writeAll(
+        term.line_end ++ term.style_bold ++ "Keybindings" ++ term.style_reset ++ term.line_end ++
+            "Anywhere: ? show/hide keybindings" ++ term.line_end ++
+            "Outside entry: q save and quit | Ctrl-C grid | t toggle task list | v debug" ++ term.line_end ++
+            "Movement: h/j/k/l or arrows | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
+            "          gg/G top/bottom | number prefix repeats movement or sets duration" ++ term.line_end ++
+            "Dates: [ previous day | ] next day | Ctrl-G today" ++ term.line_end ++
+            "Grid: Enter new action | s new time block | c new task" ++ term.line_end ++
+            "      d delete action | D delete time block" ++ term.line_end ++
+            "Task list: j/k or arrows select | Enter schedule task at grid cursor" ++ term.line_end ++
+            "           c new task | d delete task | t return to grid" ++ term.line_end ++
+            "Entry: Enter submit | Esc/Ctrl-C cancel | Backspace erase | Ctrl-W erase word" ++ term.line_end,
+    );
 }
 
 fn drawInputUI(writer: *Io.Writer, view_state: *const State) !void {
@@ -797,6 +829,49 @@ test "row start and end preserve the current row" {
             case.end,
             view.cursor_grid_position,
         );
+    }
+}
+
+test "help toggles in every view and entry mode without changing interaction state" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    const config: Config = .{};
+    var buffer: [32 * 1024]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+
+    for ([_]View{ .default, .task, .debug }) |view_current| {
+        for ([_]input.Entry.Mode{ .none, .task, .action, .block }) |mode| {
+            var view: State = .{
+                .day_view_current = 0,
+                .view_current = view_current,
+                .cursor_grid_position = 21,
+                .commands = .{ .count = 3, .pending_g = true },
+            };
+            if (mode != .none) {
+                view.entry.begin(mode, 2);
+                for ("draft") |byte| _ = view.entry.handleKey(.{ .byte = byte });
+            }
+
+            try std.testing.expect(!handleHelpKey(&view, .up));
+            try std.testing.expect(!handleHelpKey(&view, .{ .byte = 'c' }));
+            for ([_]bool{ true, false }) |visible| {
+                try std.testing.expect(handleHelpKey(&view, .{ .byte = '?' }));
+                try std.testing.expectEqual(visible, view.help_visible);
+                writer.end = 0;
+                try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 9 });
+                const heading = term.style_bold ++ "Keybindings";
+                try std.testing.expectEqual(visible, std.mem.indexOf(u8, writer.buffered(), heading) != null);
+                try std.testing.expectEqual(view_current, view.view_current);
+                try std.testing.expectEqual(mode, view.entry.mode);
+                try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+                try std.testing.expectEqual(@as(u32, 3), view.commands.count);
+                try std.testing.expect(view.commands.pending_g);
+                try std.testing.expect(!view.dirty);
+                if (mode != .none)
+                    try std.testing.expectEqualStrings("draft", view.entry.buffer[0..view.entry.length]);
+            }
+        }
     }
 }
 

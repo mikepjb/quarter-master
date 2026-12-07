@@ -14,6 +14,7 @@ pub const State = struct {
     cursor_task_position: u32 = 0,
     day_view_current: u32,
     view_current: View = .default,
+    help_visible: bool = false,
 
     entry: input.Entry = .{},
 
