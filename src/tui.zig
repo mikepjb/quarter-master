@@ -195,8 +195,13 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
                 position + @min(count, remaining);
         },
         .move_top => {
+            const hour = std.math.clamp(
+                view_state.commands.count,
+                grid.view_start_hour,
+                grid.view_start_hour + grid.rows - 1,
+            );
             view_state.cursor_grid_position =
-                view_state.cursor_grid_position % 4;
+                (hour - grid.view_start_hour) * grid.columns + column_index;
         },
         .move_bottom => {
             view_state.cursor_grid_position =
@@ -539,7 +544,8 @@ fn drawKeybindings(writer: *Io.Writer) !void {
             "Anywhere: ? show/hide keybindings" ++ term.line_end ++
             "Outside entry: q save and quit | Ctrl-C grid | t toggle task list | v debug" ++ term.line_end ++
             "Movement: h/j/k/l or arrows | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
-            "          gg/G top/bottom | number prefix repeats movement or sets duration" ++ term.line_end ++
+            "          gg/G top/bottom | 9gg go to hour 09 (preserves quarter)" ++ term.line_end ++
+            "          number prefix repeats movement or sets duration" ++ term.line_end ++
             "Dates: [ previous day | ] next day | Ctrl-G today" ++ term.line_end ++
             "Grid: Enter new action | s new time block | c new task" ++ term.line_end ++
             "      d delete action | D delete time block" ++ term.line_end ++
@@ -980,6 +986,38 @@ test "scheduling a task preserves its identity and uses the numeric duration" {
     try std.testing.expectEqualStrings("0915", &action.when.start.time);
     try std.testing.expectEqual(View.default, view.view_current);
     try std.testing.expect(view.dirty);
+}
+
+test "gg jumps to the top or a counted hour while preserving the column" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+
+    const cases = [_]struct { keys: []const u8, hour: u32 }{
+        .{ .keys = "gg", .hour = grid.view_start_hour },
+        .{ .keys = "9gg", .hour = 9 },
+        .{ .keys = "12gg", .hour = 12 },
+        .{ .keys = "21gg", .hour = 21 },
+        .{ .keys = "1gg", .hour = grid.view_start_hour },
+        .{ .keys = "65535gg", .hour = grid.view_start_hour + grid.rows - 1 },
+    };
+    for (cases) |case| {
+        for (0..grid.columns) |column| {
+            var view: State = .{
+                .day_view_current = 0,
+                .cursor_grid_position = @intCast(2 * grid.columns + column),
+            };
+            for (case.keys) |byte| {
+                const key: input.Key = .{ .byte = byte };
+                if (view.commands.consumeCount(key) != .ignored) continue;
+                try performAction(std.testing.io, &view, events, view.commands.actionForKey(key));
+            }
+            const expected: u32 = @intCast((case.hour - grid.view_start_hour) * grid.columns + column);
+            try std.testing.expectEqual(expected, view.cursor_grid_position);
+            try std.testing.expectEqual(@as(u32, 0), view.commands.count);
+            try std.testing.expect(!view.commands.pending_g);
+        }
+    }
 }
 
 test "counted grid movement stops at directional boundaries" {

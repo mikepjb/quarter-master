@@ -38,8 +38,8 @@ Suggested order:
    and prevents grids taller than the terminal from scrolling on redraw.
 2. Reduce `tui.zig` through cohesive rendering extraction, rather than splitting
    for line count.
+3. Longer term view
+    - we could have 'themes' for a given day/week/year
+        - i.e year of exploring
+        - i.e game dev week
 
-## Post improvements
-
-- explore whether we can send the schedule/actions etc to an android app (that
-  we create) that is a simpler read-only view via something like bluetooth.
