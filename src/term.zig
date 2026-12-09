@@ -1,4 +1,34 @@
 // Terminal output sequences. Keep input escape-sequence decoding in the TUI.
+pub const Color = enum(u8) {
+    black,
+    red,
+    green,
+    yellow,
+    blue,
+    magenta,
+    cyan,
+    white,
+    bright_black,
+    bright_red,
+    bright_green,
+    bright_yellow,
+    bright_blue,
+    bright_magenta,
+    bright_cyan,
+    bright_white,
+
+    pub fn foreground(self: Color) []const u8 {
+        return switch (self) {
+            inline else => |color| "\x1b[" ++ switch (@backingInt(color)) {
+                0...7 => std.fmt.comptimePrint("{d}", .{30 + @backingInt(color)}),
+                8...15 => std.fmt.comptimePrint("{d}", .{90 + @backingInt(color) - 8}),
+                else => unreachable,
+            } ++ "m",
+        };
+    }
+};
+
+const std = @import("std");
 pub const style_reset = "\x1b[0m";
 pub const style_bold = "\x1b[1m";
 pub const style_dim = "\x1b[2m";

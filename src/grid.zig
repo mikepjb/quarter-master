@@ -19,6 +19,7 @@ pub const CellStyle = enum {
 pub const Cell = struct {
     label: []const u8,
     style: CellStyle,
+    kind: []const u8 = "work",
     selected: bool = false,
     action_id: ?schedule.Id = null,
     block_id: ?schedule.Id = null,
@@ -73,6 +74,7 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
             grid[position / columns][position % columns] = .{
                 .label = block.name(),
                 .style = .Block,
+                .kind = block.kind(),
                 .block_id = block.id,
             };
         }
@@ -100,8 +102,9 @@ pub fn display(view_state: state.State, schedule_state: *const schedule.Schedule
             grid[position / columns][position % columns] = .{
                 .label = if (instant == start) action.name() else "-",
                 .style = .Action,
+                .kind = action.kind(),
                 .action_id = action.id,
-                .block_id = grid[position / columns][position % columns].block_id
+                .block_id = grid[position / columns][position % columns].block_id,
             };
         }
     }

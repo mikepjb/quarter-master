@@ -30,6 +30,32 @@ zig build # where it will compile to ./zig-out/bin/qm
 - (planned) we also want to compile this project to WASM and provide a simple
   interface to potentially use Quarter Master in a PWA/mobile web app.
 
+## Types and colors
+
+Press `t` over a grid item to cycle `work → personal → health → rest → work`.
+An action takes priority over its underlying recurring block, including on
+continuation cells. In the task list, `t` changes the selected task's type.
+Types are saved, and scheduling a task preserves its type. Actions are bold;
+recurring blocks use normal weight.
+
+Press `l` to toggle the task list. Use the arrow keys for movement (`h`, `j`,
+`k`, `w`, and `b` also work); `l` no longer moves right. Press `?` for help.
+
+Override the default type colors in `~/.qmrc`:
+
+```ini
+color_work = white
+color_personal = cyan
+color_health = green
+color_rest = blue
+```
+
+Only the 16 terminal colors are accepted: `black`, `red`, `green`, `yellow`,
+`blue`, `magenta`, `cyan`, `white`, and their `bright_` variants (for example,
+`bright_cyan`). Actual shades follow your terminal palette. Existing custom
+schedule type names retain their values and use the work color; pressing `t`
+changes them to `work`.
+
 ## Potential Improvements
 
 Suggested order:

@@ -30,6 +30,18 @@ const state_file_size_max = 1024 * 1024; // 1mb
 
 pub const Id = identifier.Id;
 
+pub const Type = enum(u8) {
+    work,
+    personal,
+    health,
+    rest,
+
+    pub fn next(current: []const u8) Type {
+        const kind = std.meta.stringToEnum(Type, current) orelse return .work;
+        return @fromBackingInt(@intCast((@backingInt(kind) + 1) % 4));
+    }
+};
+
 const Action = struct {
     id: Id,
     name_buffer: [actions_name_length_max]u8 = undefined,
@@ -68,15 +80,22 @@ const Task = struct {
     id: Id,
     name_buffer: [tasks_name_length_max]u8 = undefined,
     name_length: u16 = 0,
+    type_buffer: [type_length_max]u8 = undefined,
+    type_length: u16 = 0,
 
     pub fn name(self: *const Task) []const u8 {
         return self.name_buffer[0..self.name_length];
+    }
+
+    pub fn kind(self: *const Task) []const u8 {
+        return self.type_buffer[0..self.type_length];
     }
 };
 
 const InputTask = struct {
     id: ?Id = null,
     name: []const u8,
+    type: []const u8 = "work",
 };
 
 const InputDateTime = struct {
@@ -227,11 +246,16 @@ pub const Schedule = struct {
         if (input.name.len == 0) return error.InvalidName;
         if (input.name.len > tasks_name_length_max) return error.InvalidName;
 
+        if (input.type.len == 0 or input.type.len > type_length_max)
+            return error.InvalidType;
+
         const task = &self.tasks_buffer[self.tasks_count];
         task.id = input.id orelse try identifier.generate(io);
 
         @memcpy(task.name_buffer[0..input.name.len], input.name);
         task.name_length = @intCast(input.name.len);
+        @memcpy(task.type_buffer[0..input.type.len], input.type);
+        task.type_length = @intCast(input.type.len);
 
         self.tasks_count += 1;
     }
@@ -248,6 +272,7 @@ pub const Schedule = struct {
             try self.createAction(io, .{
                 .id = task.id,
                 .name = task.name(),
+                .type = task.kind(),
                 .when = when,
             });
 
@@ -257,6 +282,23 @@ pub const Schedule = struct {
         }
 
         return error.TaskNotFound;
+    }
+
+    pub fn cycleType(self: *Schedule, id: Id) bool {
+        inline for (.{
+            self.actions_buffer[0..self.actions_count],
+            self.blocks_buffer[0..self.blocks_count],
+            self.tasks_buffer[0..self.tasks_count],
+        }) |records| {
+            for (records) |*record| {
+                if (!std.mem.eql(u8, &record.id, &id)) continue;
+                const kind = @tagName(Type.next(record.kind()));
+                @memcpy(record.type_buffer[0..kind.len], kind);
+                record.type_length = @intCast(kind.len);
+                return true;
+            }
+        }
+        return false;
     }
 
     pub fn actions(self: *const Schedule) []const Action {
@@ -392,6 +434,7 @@ pub fn writeJson(self: *const Schedule, writer: *Io.Writer) !void {
         try json.write(InputTask{
             .id = task.id,
             .name = task.name(),
+            .type = task.kind(),
         });
     }
     try json.endArray();
@@ -430,13 +473,15 @@ test "generated ids survive JSON round trips without requiring entropy" {
     defer std.testing.allocator.destroy(target);
     target.* = .{};
 
-    try source.createTask(std.testing.io, .{ .name = "task" });
+    try source.createTask(std.testing.io, .{ .name = "task", .type = "health" });
     try source.createBlock(std.testing.io, .{
         .name = "block",
+        .type = "rest",
         .when = .{ .start = "0900".*, .end = "1000".* },
     });
     try source.createAction(std.testing.io, .{
         .name = "action",
+        .type = "personal",
         .when = .{
             .start = .{ .date = "2026-06-04", .time = "0900".* },
             .end = .{ .date = "2026-06-04", .time = "0930".* },
@@ -453,4 +498,23 @@ test "generated ids survive JSON round trips without requiring entropy" {
     try std.testing.expectEqualDeep(source.tasks()[0].id, target.tasks()[0].id);
     try std.testing.expectEqualDeep(source.blocks()[0].id, target.blocks()[0].id);
     try std.testing.expectEqualDeep(source.actions()[0].id, target.actions()[0].id);
+    try std.testing.expectEqualStrings("health", target.tasks()[0].kind());
+    try std.testing.expectEqualStrings("rest", target.blocks()[0].kind());
+    try std.testing.expectEqualStrings("personal", target.actions()[0].kind());
+}
+
+test "legacy tasks default to work and invalid types do not create tasks" {
+    const events = try std.testing.allocator.create(Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    try parse(events, std.testing.allocator, Io.failing,
+        \\{"tasks":[{"id":"00000000-0000-0000-0000-000000000001","name":"legacy"}]}
+    );
+    try std.testing.expectEqualStrings("work", events.tasks()[0].kind());
+    try std.testing.expectError(error.InvalidType, events.createTask(Io.failing, .{ .name = "empty", .type = "" }));
+    const oversized: [type_length_max + 1]u8 = @splat('x');
+    try std.testing.expectError(error.InvalidType, events.createTask(Io.failing, .{ .name = "oversized", .type = &oversized }));
+    try std.testing.expectEqual(@as(u64, 1), events.tasks_count);
+    try std.testing.expectEqual(Type.work, Type.next("legacy"));
+    try std.testing.expect(!events.cycleType("00000000-0000-0000-0000-000000000002".*));
 }

@@ -1,11 +1,17 @@
 const std = @import("std");
 const Io = std.Io;
+const term = @import("term.zig");
+const Type = @import("schedule.zig").Type;
 
 const Key = enum {
     schedule_file,
     start_hour,
     end_hour,
     separator,
+    color_work,
+    color_personal,
+    color_health,
+    color_rest,
 };
 
 pub const Separator = enum {
@@ -22,6 +28,12 @@ pub const Config = struct {
     start_hour: usize = 4,
     end_hour: usize = 21,
     separator: Separator = .dotted,
+    colors: [4]term.Color = .{ .white, .cyan, .green, .blue },
+
+    pub fn color(self: *const Config, kind: []const u8) term.Color {
+        const known = std.meta.stringToEnum(Type, kind) orelse .work;
+        return self.colors[@backingInt(known)];
+    }
 };
 
 pub fn load(allocator: std.mem.Allocator, io: Io, home: ?[]const u8) !Config {
@@ -41,7 +53,7 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Co
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     var config: Config = .{};
 
-    var values: [4]?[]const u8 = @splat(null);
+    var values: [8]?[]const u8 = @splat(null);
 
     while (lines.next()) |line| {
         const comment = std.mem.indexOfScalar(u8, line, '#') orelse line.len;
@@ -62,19 +74,65 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Co
 
         if (values[index] != null) return error.DuplicateConfigKey;
         values[index] = value;
-
-        const start = try hour(values[1], 4);
-        const end = try hour(values[2], 21);
-        if (start > end) return error.InvalidHours;
-
-        config.separator = std.meta.stringToEnum(Separator, values[3] orelse "dotted") orelse return error.InvalidSeparator;
-        config.schedule_file = try expand(allocator, values[0] orelse "schedule.json", home);
-        config.start_hour = start;
-        config.end_hour = end;
-
     }
 
+    config.start_hour = try hour(values[1], 4);
+    config.end_hour = try hour(values[2], 21);
+    if (config.start_hour > config.end_hour) return error.InvalidHours;
+    config.separator = std.meta.stringToEnum(Separator, values[3] orelse "dotted") orelse return error.InvalidSeparator;
+    for (values[4..], &config.colors) |value, *color| {
+        if (value) |text| {
+            color.* = std.meta.stringToEnum(term.Color, text) orelse return error.InvalidColor;
+        }
+    }
+    config.schedule_file = try expand(allocator, values[0] orelse "schedule.json", home);
     return config;
+}
+
+test "colors default independently and accept only the sixteen terminal colors" {
+    const allocator = std.testing.allocator;
+    const defaults = try parse(allocator, "# empty config\n", null);
+    defer allocator.free(defaults.schedule_file);
+    try std.testing.expectEqualStrings("schedule.json", defaults.schedule_file);
+    try std.testing.expectEqual(term.Color.white, defaults.color("work"));
+    try std.testing.expectEqual(term.Color.cyan, defaults.color("personal"));
+    try std.testing.expectEqual(term.Color.green, defaults.color("health"));
+    try std.testing.expectEqual(term.Color.blue, defaults.color("rest"));
+    try std.testing.expectEqual(defaults.color("work"), defaults.color("legacy"));
+
+    for (std.meta.tags(term.Color)) |color| {
+        var buffer: [256]u8 = undefined;
+        const text = try std.fmt.bufPrint(
+            &buffer,
+            "color_work = {s} # comment\n" ++
+                "color_personal = bright_magenta\ncolor_health = red\ncolor_rest = yellow\n",
+            .{@tagName(color)},
+        );
+        const config = try parse(allocator, text, null);
+        defer allocator.free(config.schedule_file);
+        try std.testing.expectEqual(color, config.color("work"));
+        try std.testing.expectEqual(term.Color.bright_magenta, config.color("personal"));
+        try std.testing.expectEqual(term.Color.red, config.color("health"));
+        try std.testing.expectEqual(term.Color.yellow, config.color("rest"));
+    }
+    for ([_][]const u8{ "orange", "16", "rgb(255,255,255)", "38;5;100", "\x1b[31m" }) |invalid| {
+        var buffer: [128]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buffer, "color_work = {s}\n", .{invalid});
+        try std.testing.expectError(error.InvalidColor, parse(allocator, text, null));
+    }
+    try std.testing.expectError(error.DuplicateConfigKey, parse(allocator, "color_rest = red\ncolor_rest = blue\n", null));
+}
+
+test "config fields are validated after all lines and paths expand once" {
+    const config = try parse(
+        std.testing.allocator,
+        "start_hour = 22\nend_hour = 23\nschedule_file = ~/plan.json\ncolor_work = green\n",
+        "/home/test",
+    );
+    defer std.testing.allocator.free(config.schedule_file);
+    try std.testing.expectEqualStrings("/home/test/plan.json", config.schedule_file);
+    try std.testing.expectEqual(@as(usize, 22), config.start_hour);
+    try std.testing.expectError(error.InvalidHours, parse(std.testing.allocator, "start_hour = 22\nend_hour = 21", null));
 }
 
 fn read(allocator: std.mem.Allocator, io: Io, path: []const u8) !?[]u8 {

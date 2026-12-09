@@ -135,6 +135,65 @@ fn handleHelpKey(view_state: *State, key: input.Key) bool {
     }
 }
 
+fn performNavigation(io: Io, view_state: *State, intent: Action) !bool {
+    const position = view_state.cursor_grid_position;
+    const count = @max(@as(u32, 1), view_state.commands.count);
+    const row_index = position / grid.columns;
+    const column_index = position % grid.columns;
+
+    switch (intent) {
+        .move_next => {
+            view_state.cursor_grid_position = (position + count % grid.cell_count) % grid.cell_count;
+        },
+        .move_prev => {
+            view_state.cursor_grid_position =
+                (position + grid.cell_count - count % grid.cell_count) % grid.cell_count;
+        },
+        .move_start => {
+            view_state.cursor_grid_position = position - position % grid.columns;
+        },
+        .move_end => {
+            view_state.cursor_grid_position = position - position % grid.columns + grid.columns - 1;
+        },
+        .move_up => {
+            view_state.cursor_grid_position = position - @min(count, row_index) * grid.columns;
+        },
+        .move_down => {
+            const remaining = grid.rows - 1 - row_index;
+            view_state.cursor_grid_position = position + @min(count, remaining) * grid.columns;
+        },
+        .move_left => {
+            view_state.cursor_grid_position = position - @min(count, column_index);
+        },
+        .move_right => {
+            const remaining = grid.columns - 1 - column_index;
+            view_state.cursor_grid_position = position + @min(count, remaining);
+        },
+        .move_top => {
+            const hour = std.math.clamp(
+                view_state.commands.count,
+                grid.view_start_hour,
+                grid.view_start_hour + grid.rows - 1,
+            );
+            view_state.cursor_grid_position = (hour - grid.view_start_hour) * grid.columns + column_index;
+        },
+        .move_bottom => {
+            view_state.cursor_grid_position = (grid.cell_count - grid.columns) + column_index;
+        },
+        .mark_g_prefix => view_state.commands.pending_g = true,
+        .unmark_g_prefix => view_state.commands.pending_g = false,
+        .previous_day => {
+            if (view_state.day_view_current > 0) view_state.day_view_current -= 1;
+        },
+        .next_day => {
+            if (view_state.day_view_current < date.last_day) view_state.day_view_current += 1;
+        },
+        .today => view_state.day_view_current = try date.today(io),
+        else => return false,
+    }
+    return true;
+}
+
 fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule, intent: Action) !void {
     // always unmark g-prefix after any action completes
     defer {
@@ -154,73 +213,9 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
     const position = view_state.cursor_grid_position;
     std.debug.assert(position < grid.cell_count);
 
-    const count = @max(@as(u32, 1), view_state.commands.count);
-    const row_index = position / grid.columns;
-    const column_index = position % grid.columns;
+    if (try performNavigation(io, view_state, intent)) return;
 
     switch (intent) {
-        .move_next => {
-            view_state.cursor_grid_position =
-                (position + count % grid.cell_count) % grid.cell_count;
-        },
-        .move_prev => {
-            view_state.cursor_grid_position =
-                (position + grid.cell_count - count % grid.cell_count) %
-                grid.cell_count;
-        },
-        .move_start => {
-            view_state.cursor_grid_position =
-                position - position % grid.columns;
-        },
-        .move_end => {
-            view_state.cursor_grid_position =
-                position - position % grid.columns + grid.columns - 1;
-        },
-        .move_up => {
-            view_state.cursor_grid_position =
-                position - @min(count, row_index) * grid.columns;
-        },
-        .move_down => {
-            const remaining = grid.rows - 1 - row_index;
-            view_state.cursor_grid_position =
-                position + @min(count, remaining) * grid.columns;
-        },
-        .move_left => {
-            view_state.cursor_grid_position =
-                position - @min(count, column_index);
-        },
-        .move_right => {
-            const remaining = grid.columns - 1 - column_index;
-            view_state.cursor_grid_position =
-                position + @min(count, remaining);
-        },
-        .move_top => {
-            const hour = std.math.clamp(
-                view_state.commands.count,
-                grid.view_start_hour,
-                grid.view_start_hour + grid.rows - 1,
-            );
-            view_state.cursor_grid_position =
-                (hour - grid.view_start_hour) * grid.columns + column_index;
-        },
-        .move_bottom => {
-            view_state.cursor_grid_position =
-                (grid.cell_count - grid.columns) +
-                view_state.cursor_grid_position % 4;
-        },
-        .mark_g_prefix => view_state.commands.pending_g = true,
-        .unmark_g_prefix => view_state.commands.pending_g = false,
-        .previous_day => {
-            if (view_state.day_view_current > 0)
-                view_state.day_view_current -= 1;
-        },
-        .next_day => {
-            if (view_state.day_view_current < date.last_day)
-                view_state.day_view_current += 1;
-        },
-        .today => {
-            view_state.day_view_current = try date.today(io);
-        },
         .create_action => {
             if (view_state.view_current != .default) return;
             view_state.entry.begin(.action, @max(@as(u32, 1), view_state.commands.count));
@@ -257,6 +252,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             if (view_state.view_current == .debug) return;
             view_state.entry.begin(.task, 1);
         },
+        .cycle_type => try cycleCursorType(view_state, schedule_state),
         .view_debug => view_state.view_current = .debug,
         .view_task_list => view_state.view_current = .task,
         .reset => {
@@ -265,7 +261,7 @@ fn performAction(io: Io, view_state: *State, schedule_state: *schedule.Schedule,
             view_state.commands.count = 0;
         },
         .none => {},
-        .quit => unreachable,
+        else => unreachable, // Navigation is handled above; quit in the event loop.
     }
 }
 
@@ -301,6 +297,12 @@ fn performTaskAction(
                     @intCast(schedule_state.tasks_count - 1);
             }
         },
+        .cycle_type => {
+            if (position < schedule_state.tasks_count) {
+                const id = schedule_state.tasks()[position].id;
+                if (schedule_state.cycleType(id)) view_state.dirty = true;
+            }
+        },
         .move_left, .move_right => {},
         .view_task_list => view_state.view_current = .default,
         .delete => {
@@ -328,6 +330,15 @@ fn performTaskAction(
     }
 
     return true;
+}
+
+fn cycleCursorType(view_state: *State, schedule_state: *schedule.Schedule) !void {
+    if (view_state.view_current != .default) return;
+    const cells = try grid.display(view_state.*, schedule_state);
+    const position = view_state.cursor_grid_position;
+    const cell = cells[position / grid.columns][position % grid.columns];
+    const id = cell.action_id orelse cell.block_id orelse return;
+    if (schedule_state.cycleType(id)) view_state.dirty = true;
 }
 
 fn timeText(total_minutes: u32) [4]u8 {
@@ -517,7 +528,7 @@ fn draw(writer: *Io.Writer, view_state: *const State, schedule_state: *const sch
     switch (view_state.view_current) {
         .default => try drawGrid(writer, view_state, schedule_state, config, current),
         .debug => try drawDebugInfo(writer, view_state, schedule_state, config),
-        .task => try drawTaskList(writer, view_state, schedule_state),
+        .task => try drawTaskList(writer, view_state, schedule_state, config),
     }
 
     try drawInputUI(writer, view_state);
@@ -542,15 +553,15 @@ fn drawKeybindings(writer: *Io.Writer) !void {
     try writer.writeAll(
         term.line_end ++ term.style_bold ++ "Keybindings" ++ term.style_reset ++ term.line_end ++
             "Anywhere: ? show/hide keybindings" ++ term.line_end ++
-            "Outside entry: q save and quit | Ctrl-C grid | t toggle task list | v debug" ++ term.line_end ++
-            "Movement: h/j/k/l or arrows | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
+            "Outside entry: q save and quit | Ctrl-C grid | l toggle task list | v debug" ++ term.line_end ++
+            "Movement: h/j/k or arrows (right arrow moves right) | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
             "          gg/G top/bottom | 9gg go to hour 09 (preserves quarter)" ++ term.line_end ++
             "          number prefix repeats movement or sets duration" ++ term.line_end ++
             "Dates: [ previous day | ] next day | Ctrl-G today" ++ term.line_end ++
             "Grid: Enter new action | s new time block | c new task" ++ term.line_end ++
-            "      d delete action | D delete time block" ++ term.line_end ++
+            "      d delete action | D delete time block | t cycle type" ++ term.line_end ++
             "Task list: j/k or arrows select | Enter schedule task at grid cursor" ++ term.line_end ++
-            "           c new task | d delete task | t return to grid" ++ term.line_end ++
+            "           c new task | d delete task | t cycle type | l return to grid" ++ term.line_end ++
             "Entry: Enter submit | Esc/Ctrl-C cancel | Backspace erase | Ctrl-W erase word" ++ term.line_end,
     );
 }
@@ -590,7 +601,7 @@ fn drawDebugInfo(writer: *Io.Writer, view_state: *const State, schedule_state: *
 
 const cell_width = 17;
 
-fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell, hour_current: bool) !void {
+fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell, hour_current: bool, config: *const Config) !void {
     const hour_style = if (hour_current)
         term.style_reset ++ term.style_bold ++ term.style_yellow
     else
@@ -601,17 +612,17 @@ fn row(writer: *Io.Writer, hour: u64, cells: [4]grid.Cell, hour_current: bool) !
     );
 
     for (cells) |c| {
-        try printCell(writer, c, cell_width);
+        try printCell(writer, c, cell_width, config);
         try writer.writeAll(term.style_dim ++ "│" ++ term.style_reset);
     }
 
     try writer.writeAll(term.line_end);
 }
 
-fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
+fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64, config: *const Config) !void {
     const style_code = switch (cell.style) {
-        .Action, .Empty => term.style_reset,
-        .Block => term.style_dim,
+        .Action => term.style_bold,
+        .Empty, .Block => term.style_reset,
     };
 
     try writer.writeAll(term.style_reset);
@@ -620,6 +631,7 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
     );
 
     try writer.writeAll(style_code);
+    if (cell.style != .Empty) try writer.writeAll(config.color(cell.kind).foreground());
     var label_length = @min(cell.label.len, width);
     // TUI entry is ASCII, but loaded labels may contain multi-byte characters.
     // Do not leave a partial UTF-8 sequence at the truncation boundary.
@@ -632,7 +644,7 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64) !void {
     try writer.writeAll(term.style_reset);
 }
 
-fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule) !void {
+fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config) !void {
     if (schedule_state.tasks_count == 0) {
         try writer.writeAll("No unscheduled tasks." ++ term.line_end);
         return;
@@ -646,13 +658,13 @@ fn drawTaskList(writer: *Io.Writer, view_state: *const State, schedule_state: *c
                 "  ",
         );
 
-        try writer.print("{s}" ++ term.line_end, .{task.name()});
+        try writer.print("{s}{s}" ++ term.style_reset ++ term.line_end, .{
+            config.color(task.kind()).foreground(), task.name(),
+        });
     }
 }
 
 fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, config: *const Config, current: date.Current) !void {
-    // unused for now
-    _ = config;
     const cells = try grid.display(view_state.*, schedule_state);
 
     try writer.writeAll(term.style_dim ++ "┌──┬───────────────────┬───────────────────┬───────────────────┬───────────────────┐" ++ term.style_reset ++ term.line_end);
@@ -667,10 +679,106 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
         }
         const hour = grid.view_start_hour + index;
         const hour_current = view_state.day_view_current == current.day and hour == current.hour;
-        try row(writer, hour, hour_cells, hour_current);
+        try row(writer, hour, hour_cells, hour_current, config);
     }
 
     try writer.writeAll(term.style_dim ++ "└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘" ++ term.style_reset ++ term.line_end);
+}
+
+test "t cycles the visible entity from any occupied quarter and wraps" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    try events.createBlock(std.testing.io, .{
+        .name = "block",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    });
+    try events.createAction(std.testing.io, .{
+        .name = "action",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0900".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    });
+    var view: State = .{
+        .day_view_current = try date.parse("2026-06-04"),
+        .cursor_grid_position = 21, // Continuation at 09:15, over a block.
+    };
+    const intent = view.commands.actionForKey(.{ .byte = 't' });
+    for ([_][]const u8{ "personal", "health", "rest", "work" }) |expected| {
+        view.dirty = false;
+        try performAction(std.testing.io, &view, events, intent);
+        try std.testing.expectEqualStrings(expected, events.actions()[0].kind());
+        try std.testing.expectEqualStrings("work", events.blocks()[0].kind());
+        const cells = try grid.display(view, events);
+        try std.testing.expectEqualStrings(expected, cells[5][0].kind);
+        try std.testing.expectEqualStrings(expected, cells[5][1].kind);
+        try std.testing.expect(view.dirty);
+        try std.testing.expectEqual(@as(u32, 21), view.cursor_grid_position);
+    }
+    view.cursor_grid_position = 22; // Block only at 09:30.
+    try performAction(std.testing.io, &view, events, intent);
+    try std.testing.expectEqualStrings("personal", events.blocks()[0].kind());
+    try std.testing.expectEqualStrings("work", events.actions()[0].kind());
+
+    view.cursor_grid_position = 0;
+    view.dirty = false;
+    try performAction(std.testing.io, &view, events, intent);
+    try std.testing.expect(!view.dirty);
+    view.view_current = .debug;
+    view.cursor_grid_position = 21;
+    try performAction(std.testing.io, &view, events, intent);
+    try std.testing.expect(!view.dirty);
+}
+
+test "t cycles only the selected task and ignores empty lists" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    var view: State = .{ .day_view_current = 0, .view_current = .task };
+    try performAction(std.testing.io, &view, events, .cycle_type);
+    try std.testing.expect(!view.dirty);
+    try events.createTask(std.testing.io, .{ .name = "first" });
+    try events.createTask(std.testing.io, .{ .name = "second" });
+    view.cursor_task_position = 1;
+    try performAction(std.testing.io, &view, events, .cycle_type);
+    try std.testing.expectEqualStrings("work", events.tasks()[0].kind());
+    try std.testing.expectEqualStrings("personal", events.tasks()[1].kind());
+    try std.testing.expect(view.dirty);
+}
+
+test "configured type colors reach grid labels, continuations and task text" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    try events.createBlock(std.testing.io, .{
+        .name = "block",
+        .type = "rest",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    });
+    try events.createAction(std.testing.io, .{
+        .name = "action",
+        .type = "health",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0900".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    });
+    try events.createTask(std.testing.io, .{ .name = "task", .type = "personal" });
+    const config: Config = .{ .colors = .{ .white, .bright_magenta, .red, .yellow } };
+    var view: State = .{ .day_view_current = try date.parse("2026-06-04") };
+    var buffer: [32 * 1024]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 0 });
+    const frame = writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[31maction") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[31m-") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_reset ++ "\x1b[33mblock") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[33mblock") == null);
+    view.view_current = .task;
+    writer.end = 0;
+    try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 0 });
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\x1b[95mtask" ++ term.style_reset) != null);
 }
 
 test "entry submission preserves text on failure and closes only on success" {
@@ -727,7 +835,7 @@ test "cell labels fit the grid width" {
     for (cases) |case| {
         var buffer: [256]u8 = undefined;
         var writer = Io.Writer.fixed(&buffer);
-        try printCell(&writer, .{ .label = case.label, .style = .Empty }, cell_width);
+        try printCell(&writer, .{ .label = case.label, .style = .Empty }, cell_width, &.{});
         try std.testing.expectEqualStrings(
             term.style_reset ++ " " ++ term.style_reset,
             writer.buffered()[0 .. term.style_reset.len * 2 + 1],
@@ -916,7 +1024,7 @@ test "c creates tasks from empty and populated task lists" {
     }
 }
 
-test "t toggles between the grid and task list without moving the grid cursor" {
+test "l toggles between the grid and task list without moving the grid cursor" {
     const events = try std.testing.allocator.create(schedule.Schedule);
     defer std.testing.allocator.destroy(events);
     events.* = .{};
@@ -925,7 +1033,7 @@ test "t toggles between the grid and task list without moving the grid cursor" {
         .day_view_current = 0,
         .cursor_grid_position = 21,
     };
-    const intent = view.commands.actionForKey(.{ .byte = 't' });
+    const intent = view.commands.actionForKey(.{ .byte = 'l' });
 
     try performAction(std.testing.io, &view, events, intent);
     try std.testing.expectEqual(View.task, view.view_current);
@@ -965,7 +1073,7 @@ test "scheduling a task preserves its identity and uses the numeric duration" {
     defer std.testing.allocator.destroy(events);
     events.* = .{};
 
-    try events.createTask(std.testing.io, .{ .name = "review PR" });
+    try events.createTask(std.testing.io, .{ .name = "review PR", .type = "health" });
     const id = events.tasks()[0].id;
 
     var view: State = .{
@@ -983,6 +1091,7 @@ test "scheduling a task preserves its identity and uses the numeric duration" {
     const action = &events.actions()[0];
     try std.testing.expectEqualDeep(id, action.id);
     try std.testing.expectEqualStrings("review PR", action.name());
+    try std.testing.expectEqualStrings("health", action.kind());
     try std.testing.expectEqualStrings("0915", &action.when.start.time);
     try std.testing.expectEqual(View.default, view.view_current);
     try std.testing.expect(view.dirty);
