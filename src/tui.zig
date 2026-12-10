@@ -565,15 +565,15 @@ fn drawKeybindings(writer: *Io.Writer) !void {
     try writer.writeAll(
         term.line_end ++ term.style_bold ++ "Keybindings" ++ term.style_reset ++ term.line_end ++
             "Anywhere: ? show/hide keybindings" ++ term.line_end ++
-            "Outside entry: q save and quit | Ctrl-C grid | l toggle task list | v debug" ++ term.line_end ++
-            "Movement: h/j/k or arrows (right arrow moves right) | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
+            "Outside entry: q save and quit | Ctrl-C grid | n toggle task list | v debug" ++ term.line_end ++
+            "Movement: h/j/k/l or arrows (right arrow moves right) | w/b next/previous | 0/$ row start/end" ++ term.line_end ++
             "          gg/G top/bottom | 9gg go to hour 09 (preserves quarter)" ++ term.line_end ++
             "          number prefix repeats movement or sets duration" ++ term.line_end ++
             "Dates: [ previous day | ] next day | Ctrl-G today" ++ term.line_end ++
             "Grid: Enter new action | s new time block | c new task" ++ term.line_end ++
             "      d delete action | D delete time block | t cycle type" ++ term.line_end ++
             "Task list: j/k or arrows select | Enter schedule task at grid cursor" ++ term.line_end ++
-            "           c new task | d delete task | t cycle type | l return to grid" ++ term.line_end ++
+            "           c new task | d delete task | t cycle type | n return to grid" ++ term.line_end ++
             "Entry: Enter submit | Esc/Ctrl-C cancel | Backspace erase | Ctrl-W erase word" ++ term.line_end,
     );
 }
