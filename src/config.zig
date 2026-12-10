@@ -8,10 +8,12 @@ const Key = enum {
     start_hour,
     end_hour,
     separator,
-    color_work,
-    color_personal,
+    color_social,
     color_health,
-    color_rest,
+    color_wealth,
+    color_study,
+    color_fun,
+    color_void,
 };
 
 pub const Separator = enum {
@@ -28,10 +30,10 @@ pub const Config = struct {
     start_hour: usize = 4,
     end_hour: usize = 21,
     separator: Separator = .dotted,
-    colors: [4]term.Color = .{ .white, .cyan, .green, .blue },
+    colors: [std.meta.tags(Type).len]term.Color = .{ .magenta, .green, .white, .cyan, .bright_blue, .red },
 
     pub fn color(self: *const Config, kind: []const u8) term.Color {
-        const known = std.meta.stringToEnum(Type, kind) orelse .work;
+        const known = std.meta.stringToEnum(Type, kind) orelse .wealth;
         return self.colors[@backingInt(known)];
     }
 };
@@ -53,7 +55,7 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, home: ?[]const u8) !Co
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     var config: Config = .{};
 
-    var values: [8]?[]const u8 = @splat(null);
+    var values: [std.meta.tags(Key).len]?[]const u8 = @splat(null);
 
     while (lines.next()) |line| {
         const comment = std.mem.indexOfScalar(u8, line, '#') orelse line.len;
@@ -94,39 +96,43 @@ test "colors default independently and accept only the sixteen terminal colors" 
     const defaults = try parse(allocator, "# empty config\n", null);
     defer allocator.free(defaults.schedule_file);
     try std.testing.expectEqualStrings("schedule.json", defaults.schedule_file);
-    try std.testing.expectEqual(term.Color.white, defaults.color("work"));
-    try std.testing.expectEqual(term.Color.cyan, defaults.color("personal"));
+    try std.testing.expectEqual(term.Color.magenta, defaults.color("social"));
     try std.testing.expectEqual(term.Color.green, defaults.color("health"));
-    try std.testing.expectEqual(term.Color.blue, defaults.color("rest"));
-    try std.testing.expectEqual(defaults.color("work"), defaults.color("legacy"));
+    try std.testing.expectEqual(term.Color.white, defaults.color("wealth"));
+    try std.testing.expectEqual(term.Color.cyan, defaults.color("study"));
+    try std.testing.expectEqual(term.Color.bright_blue, defaults.color("fun"));
+    try std.testing.expectEqual(term.Color.red, defaults.color("void"));
+    try std.testing.expectEqual(defaults.color("wealth"), defaults.color("unknown"));
 
     for (std.meta.tags(term.Color)) |color| {
         var buffer: [256]u8 = undefined;
         const text = try std.fmt.bufPrint(
             &buffer,
-            "color_work = {s} # comment\n" ++
-                "color_personal = bright_magenta\ncolor_health = red\ncolor_rest = yellow\n",
-            .{@tagName(color)},
+            "color_social = {s} # comment\n" ++
+                "color_health = red\ncolor_wealth = bright_magenta\ncolor_study = blue\ncolor_fun = yellow\ncolor_void = {s}\n",
+            .{ @tagName(color), @tagName(color) },
         );
         const config = try parse(allocator, text, null);
         defer allocator.free(config.schedule_file);
-        try std.testing.expectEqual(color, config.color("work"));
-        try std.testing.expectEqual(term.Color.bright_magenta, config.color("personal"));
+        try std.testing.expectEqual(color, config.color("social"));
         try std.testing.expectEqual(term.Color.red, config.color("health"));
-        try std.testing.expectEqual(term.Color.yellow, config.color("rest"));
+        try std.testing.expectEqual(term.Color.bright_magenta, config.color("wealth"));
+        try std.testing.expectEqual(term.Color.blue, config.color("study"));
+        try std.testing.expectEqual(term.Color.yellow, config.color("fun"));
+        try std.testing.expectEqual(color, config.color("void"));
     }
     for ([_][]const u8{ "orange", "16", "rgb(255,255,255)", "38;5;100", "\x1b[31m" }) |invalid| {
         var buffer: [128]u8 = undefined;
-        const text = try std.fmt.bufPrint(&buffer, "color_work = {s}\n", .{invalid});
+        const text = try std.fmt.bufPrint(&buffer, "color_social = {s}\n", .{invalid});
         try std.testing.expectError(error.InvalidColor, parse(allocator, text, null));
     }
-    try std.testing.expectError(error.DuplicateConfigKey, parse(allocator, "color_rest = red\ncolor_rest = blue\n", null));
+    try std.testing.expectError(error.DuplicateConfigKey, parse(allocator, "color_fun = red\ncolor_fun = blue\n", null));
 }
 
 test "config fields are validated after all lines and paths expand once" {
     const config = try parse(
         std.testing.allocator,
-        "start_hour = 22\nend_hour = 23\nschedule_file = ~/plan.json\ncolor_work = green\n",
+        "start_hour = 22\nend_hour = 23\nschedule_file = ~/plan.json\ncolor_social = green\n",
         "/home/test",
     );
     defer std.testing.allocator.free(config.schedule_file);

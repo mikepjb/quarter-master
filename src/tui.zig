@@ -362,9 +362,21 @@ fn createCursorAction(
 ) !void {
     const range = try cursorRange(view_state);
     const current_date = date.text(view_state.day_view_current);
+    const cells = try grid.display(view_state.*, schedule_state);
+    const position = view_state.cursor_grid_position;
+    const cell = cells[position / grid.columns][position % grid.columns];
+    var kind: []const u8 = "wealth";
+    if (cell.block_id) |id| {
+        for (schedule_state.blocks()) |*block| {
+            if (!std.mem.eql(u8, &block.id, &id)) continue;
+            kind = block.kind();
+            break;
+        }
+    }
 
     try schedule_state.createAction(io, .{
         .name = name,
+        .type = kind,
         .when = .{
             .start = .{
                 .date = &current_date,
@@ -631,7 +643,11 @@ fn printCell(writer: *Io.Writer, cell: grid.Cell, width: u64, config: *const Con
     );
 
     try writer.writeAll(style_code);
-    if (cell.style != .Empty) try writer.writeAll(config.color(cell.kind).foreground());
+    switch (cell.style) {
+        .Action => try writer.writeAll(config.color(cell.kind).foreground()),
+        .Block => try writer.writeAll(term.Color.bright_black.foreground()),
+        .Empty => {},
+    }
     var label_length = @min(cell.label.len, width);
     // TUI entry is ASCII, but loaded labels may contain multi-byte characters.
     // Do not leave a partial UTF-8 sequence at the truncation boundary.
@@ -683,6 +699,43 @@ fn drawGrid(writer: *Io.Writer, view_state: *const State, schedule_state: *const
     }
 
     try writer.writeAll(term.style_dim ++ "└──┴───────────────────┴───────────────────┴───────────────────┴───────────────────┘" ++ term.style_reset ++ term.line_end);
+    try drawGridSummary(writer, view_state, schedule_state, cells, config);
+}
+
+fn drawGridSummary(writer: *Io.Writer, view_state: *const State, schedule_state: *const schedule.Schedule, cells: grid.Grid, config: *const Config) !void {
+    const totals = try grid.allocationMinutes(view_state.day_view_current, schedule_state);
+    var percentages: [std.meta.tags(schedule.Type).len]u16 = undefined;
+    var totals_width: u64 = percentages.len - 1; // Spaces between buckets.
+    for (totals, &percentages) |minutes, *percent| {
+        percent.* = @intCast((@as(u32, minutes) * 100 + 720) / 1440);
+        totals_width += if (percent.* == 100) @as(u64, 4) else if (percent.* >= 10) 3 else 2;
+    }
+    const position = view_state.cursor_grid_position;
+    const cell = cells[position / grid.columns][position % grid.columns];
+    const grid_width: u64 = 4 + grid.columns * (cell_width + 3);
+    try drawGridDescription(writer, cell, grid_width - totals_width - 1, config);
+    try writer.writeAll(" ");
+    for (std.meta.tags(schedule.Type), percentages, 0..) |kind, percent, index| {
+        if (index != 0) try writer.writeAll(" ");
+        try writer.print("{s}{d}%" ++ term.style_reset, .{
+            config.color(@tagName(kind)).foreground(), percent,
+        });
+    }
+    try writer.writeAll(term.line_end);
+}
+
+fn drawGridDescription(writer: *Io.Writer, cell: grid.Cell, width: u64, config: *const Config) !void {
+    var buffer: [1024]u8 = undefined;
+    const description = if (cell.style == .Empty) "" else try std.fmt.bufPrint(&buffer, "{s} ({s})", .{ cell.name, cell.kind });
+    var length = @min(description.len, width);
+    while (length > 0 and length < description.len and description[length] & 0xc0 == 0x80)
+        length -= 1;
+    if (cell.style == .Action) try writer.writeAll(term.style_bold);
+    if (cell.style != .Empty) {
+        const color = if (cell.style == .Block) term.Color.bright_black else config.color(cell.kind);
+        try writer.writeAll(color.foreground());
+    }
+    try writer.print("{0s:<[1]}" ++ term.style_reset, .{ description[0..length], width });
 }
 
 test "t cycles the visible entity from any occupied quarter and wraps" {
@@ -705,11 +758,12 @@ test "t cycles the visible entity from any occupied quarter and wraps" {
         .cursor_grid_position = 21, // Continuation at 09:15, over a block.
     };
     const intent = view.commands.actionForKey(.{ .byte = 't' });
-    for ([_][]const u8{ "personal", "health", "rest", "work" }) |expected| {
+    try std.testing.expectEqualStrings("wealth", events.actions()[0].kind());
+    for ([_][]const u8{ "study", "fun", "void", "social", "health", "wealth" }) |expected| {
         view.dirty = false;
         try performAction(std.testing.io, &view, events, intent);
         try std.testing.expectEqualStrings(expected, events.actions()[0].kind());
-        try std.testing.expectEqualStrings("work", events.blocks()[0].kind());
+        try std.testing.expectEqualStrings("wealth", events.blocks()[0].kind());
         const cells = try grid.display(view, events);
         try std.testing.expectEqualStrings(expected, cells[5][0].kind);
         try std.testing.expectEqualStrings(expected, cells[5][1].kind);
@@ -718,8 +772,8 @@ test "t cycles the visible entity from any occupied quarter and wraps" {
     }
     view.cursor_grid_position = 22; // Block only at 09:30.
     try performAction(std.testing.io, &view, events, intent);
-    try std.testing.expectEqualStrings("personal", events.blocks()[0].kind());
-    try std.testing.expectEqualStrings("work", events.actions()[0].kind());
+    try std.testing.expectEqualStrings("study", events.blocks()[0].kind());
+    try std.testing.expectEqualStrings("wealth", events.actions()[0].kind());
 
     view.cursor_grid_position = 0;
     view.dirty = false;
@@ -742,8 +796,8 @@ test "t cycles only the selected task and ignores empty lists" {
     try events.createTask(std.testing.io, .{ .name = "second" });
     view.cursor_task_position = 1;
     try performAction(std.testing.io, &view, events, .cycle_type);
-    try std.testing.expectEqualStrings("work", events.tasks()[0].kind());
-    try std.testing.expectEqualStrings("personal", events.tasks()[1].kind());
+    try std.testing.expectEqualStrings("wealth", events.tasks()[0].kind());
+    try std.testing.expectEqualStrings("study", events.tasks()[1].kind());
     try std.testing.expect(view.dirty);
 }
 
@@ -753,7 +807,7 @@ test "configured type colors reach grid labels, continuations and task text" {
     events.* = .{};
     try events.createBlock(std.testing.io, .{
         .name = "block",
-        .type = "rest",
+        .type = "fun",
         .when = .{ .start = "0900".*, .end = "1000".* },
     });
     try events.createAction(std.testing.io, .{
@@ -764,8 +818,8 @@ test "configured type colors reach grid labels, continuations and task text" {
             .end = .{ .date = "2026-06-04", .time = "0930".* },
         },
     });
-    try events.createTask(std.testing.io, .{ .name = "task", .type = "personal" });
-    const config: Config = .{ .colors = .{ .white, .bright_magenta, .red, .yellow } };
+    try events.createTask(std.testing.io, .{ .name = "task", .type = "wealth" });
+    const config: Config = .{ .colors = .{ .white, .red, .bright_magenta, .cyan, .yellow, .bright_red } };
     var view: State = .{ .day_view_current = try date.parse("2026-06-04") };
     var buffer: [32 * 1024]u8 = undefined;
     var writer = Io.Writer.fixed(&buffer);
@@ -773,12 +827,135 @@ test "configured type colors reach grid labels, continuations and task text" {
     const frame = writer.buffered();
     try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[31maction") != null);
     try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[31m-") != null);
-    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_reset ++ "\x1b[33mblock") != null);
-    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_bold ++ "\x1b[33mblock") == null);
+    try std.testing.expect(std.mem.indexOf(u8, frame, term.style_reset ++ "\x1b[90mblock") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame, "\x1b[33mblock") == null);
     view.view_current = .task;
     writer.end = 0;
     try draw(&writer, &view, events, &config, .{ .day = 0, .hour = 0 });
     try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\x1b[95mtask" ++ term.style_reset) != null);
+}
+
+test "compact footer aligns descriptions and colored totals on one row" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    const name = "a longer action name than a grid cell";
+    try events.createBlock(std.testing.io, .{
+        .name = "pencilled in",
+        .type = "fun",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    });
+    try events.createAction(std.testing.io, .{
+        .name = name,
+        .type = "health",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0900".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    });
+    try events.createAction(std.testing.io, .{
+        .name = "void",
+        .type = "void",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0200".* },
+            .end = .{ .date = "2026-06-04", .time = "0215".* },
+        },
+    });
+    const config: Config = .{};
+    var view: State = .{ .day_view_current = try date.parse("2026-06-04") };
+    const cases = [_]struct { position: u32, style: []const u8, description: []const u8 }{
+        .{ .position = 20, .style = term.style_bold ++ "\x1b[32m", .description = name ++ " (health)" },
+        .{ .position = 21, .style = term.style_bold ++ "\x1b[32m", .description = name ++ " (health)" },
+        .{ .position = 22, .style = "\x1b[90m", .description = "pencilled in (fun)" },
+        .{ .position = 0, .style = "", .description = "" },
+    };
+    for (cases) |item| {
+        view.cursor_grid_position = item.position;
+        var buffer: [1024]u8 = undefined;
+        var writer = Io.Writer.fixed(&buffer);
+        try drawGridSummary(&writer, &view, events, try grid.display(view, events), &config);
+        var expected_buffer: [1024]u8 = undefined;
+        var expected = Io.Writer.fixed(&expected_buffer);
+        try expected.writeAll(item.style);
+        try expected.print("{0s:<[1]}" ++ term.style_reset ++ " ", .{ item.description, @as(u64, 66) });
+        try expected.writeAll("\x1b[35m0%" ++ term.style_reset ++ " " ++
+            "\x1b[32m2%" ++ term.style_reset ++ " " ++
+            "\x1b[37m0%" ++ term.style_reset ++ " " ++
+            "\x1b[36m0%" ++ term.style_reset ++ " " ++
+            "\x1b[94m0%" ++ term.style_reset ++ " " ++
+            "\x1b[31m1%" ++ term.style_reset ++ term.line_end);
+        try std.testing.expectEqualStrings(expected.buffered(), writer.buffered());
+    }
+}
+
+test "blocks stay gray for every type and footer descriptions fit without splitting UTF-8" {
+    const config: Config = .{};
+    for (std.meta.tags(schedule.Type)) |kind| {
+        var buffer: [256]u8 = undefined;
+        var writer = Io.Writer.fixed(&buffer);
+        try printCell(&writer, .{ .label = "block", .style = .Block, .kind = @tagName(kind) }, cell_width, &config);
+        try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "\x1b[90mblock") != null);
+        writer.end = 0;
+        try drawGridDescription(&writer, .{
+            .label = "",
+            .name = "123456789é",
+            .style = .Block,
+            .kind = @tagName(kind),
+        }, 10, &config);
+        try std.testing.expectEqualStrings("\x1b[90m123456789 " ++ term.style_reset, writer.buffered());
+    }
+}
+
+test "new actions inherit the starting block type, including beneath actions and overnight" {
+    const events = try std.testing.allocator.create(schedule.Schedule);
+    defer std.testing.allocator.destroy(events);
+    events.* = .{};
+    try events.createBlock(std.testing.io, .{
+        .name = "morning",
+        .type = "health",
+        .when = .{ .start = "0900".*, .end = "1000".* },
+    });
+    try events.createBlock(std.testing.io, .{
+        .name = "later overlap",
+        .type = "study",
+        .when = .{ .start = "0930".*, .end = "1030".* },
+    });
+    try events.createBlock(std.testing.io, .{
+        .name = "overnight",
+        .type = "fun",
+        .when = .{ .start = "2200".*, .end = "0500".* },
+    });
+    try events.createAction(std.testing.io, .{
+        .name = "existing action",
+        .type = "void",
+        .when = .{
+            .start = .{ .date = "2026-06-04", .time = "0915".* },
+            .end = .{ .date = "2026-06-04", .time = "0930".* },
+        },
+    });
+    const cases = [_]struct { position: u32, quarters: u32 = 1, kind: []const u8 }{
+        .{ .position = 20, .kind = "health" },
+        .{ .position = 21, .quarters = 4, .kind = "health" },
+        .{ .position = 22, .kind = "study" },
+        .{ .position = 26, .kind = "wealth" },
+        .{ .position = 0, .kind = "fun" },
+        .{ .position = 4, .kind = "wealth" },
+    };
+    for (cases) |item| {
+        var view: State = .{
+            .day_view_current = try date.parse("2026-06-04"),
+            .cursor_grid_position = item.position,
+            .commands = .{ .count = item.quarters },
+        };
+        try performAction(std.testing.io, &view, events, .create_action);
+        for ("new action") |byte| _ = view.entry.handleKey(.{ .byte = byte });
+        try submitEntry(&view, events, std.testing.io);
+        try std.testing.expectEqualStrings(item.kind, events.actions()[events.actions_count - 1].kind());
+        try std.testing.expectEqual(.none, view.entry.mode);
+        try std.testing.expect(view.dirty);
+    }
+    try std.testing.expectEqualStrings("health", events.blocks()[0].kind());
+    try std.testing.expectEqualStrings("study", events.blocks()[1].kind());
 }
 
 test "entry submission preserves text on failure and closes only on success" {

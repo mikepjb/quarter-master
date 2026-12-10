@@ -2,8 +2,8 @@
 // time blocks which are allocations of what you would normally do in a give
 // time frame.
 //
-// i.e You may have a Work block planned from 13:00 -> 14:00 but it could
-// contain 4 work actions.
+// i.e You may have a Study block planned from 13:00 -> 14:00 but it could
+// contain 4 study actions.
 //
 // N.B we're practicing tiger style, so all memory should be pre-allocated. IF
 // we hit the max slots for an action/block we should start archiving the oldest
@@ -31,14 +31,16 @@ const state_file_size_max = 1024 * 1024; // 1mb
 pub const Id = identifier.Id;
 
 pub const Type = enum(u8) {
-    work,
-    personal,
+    social,
     health,
-    rest,
+    wealth,
+    study,
+    fun,
+    void,
 
     pub fn next(current: []const u8) Type {
-        const kind = std.meta.stringToEnum(Type, current) orelse return .work;
-        return @fromBackingInt(@intCast((@backingInt(kind) + 1) % 4));
+        const kind = std.meta.stringToEnum(Type, current) orelse return .wealth;
+        return @fromBackingInt(@intCast((@backingInt(kind) + 1) % std.meta.tags(Type).len));
     }
 };
 
@@ -95,7 +97,7 @@ const Task = struct {
 const InputTask = struct {
     id: ?Id = null,
     name: []const u8,
-    type: []const u8 = "work",
+    type: []const u8 = "wealth",
 };
 
 const InputDateTime = struct {
@@ -112,14 +114,14 @@ const InputAction = struct {
     id: ?Id = null,
     name: []const u8,
     when: InputTimeRange,
-    type: []const u8 = "work",
+    type: []const u8 = "wealth",
 };
 
 const InputTimeBlock = struct {
     id: ?Id = null,
     name: []const u8,
     when: RecurringTimeRange,
-    type: []const u8 = "work",
+    type: []const u8 = "wealth",
 };
 
 const InputSchedule = struct {
@@ -476,12 +478,12 @@ test "generated ids survive JSON round trips without requiring entropy" {
     try source.createTask(std.testing.io, .{ .name = "task", .type = "health" });
     try source.createBlock(std.testing.io, .{
         .name = "block",
-        .type = "rest",
+        .type = "fun",
         .when = .{ .start = "0900".*, .end = "1000".* },
     });
     try source.createAction(std.testing.io, .{
         .name = "action",
-        .type = "personal",
+        .type = "study",
         .when = .{
             .start = .{ .date = "2026-06-04", .time = "0900".* },
             .end = .{ .date = "2026-06-04", .time = "0930".* },
@@ -499,22 +501,22 @@ test "generated ids survive JSON round trips without requiring entropy" {
     try std.testing.expectEqualDeep(source.blocks()[0].id, target.blocks()[0].id);
     try std.testing.expectEqualDeep(source.actions()[0].id, target.actions()[0].id);
     try std.testing.expectEqualStrings("health", target.tasks()[0].kind());
-    try std.testing.expectEqualStrings("rest", target.blocks()[0].kind());
-    try std.testing.expectEqualStrings("personal", target.actions()[0].kind());
+    try std.testing.expectEqualStrings("fun", target.blocks()[0].kind());
+    try std.testing.expectEqualStrings("study", target.actions()[0].kind());
 }
 
-test "legacy tasks default to work and invalid types do not create tasks" {
+test "untyped tasks default to wealth and invalid types do not create tasks" {
     const events = try std.testing.allocator.create(Schedule);
     defer std.testing.allocator.destroy(events);
     events.* = .{};
     try parse(events, std.testing.allocator, Io.failing,
         \\{"tasks":[{"id":"00000000-0000-0000-0000-000000000001","name":"legacy"}]}
     );
-    try std.testing.expectEqualStrings("work", events.tasks()[0].kind());
+    try std.testing.expectEqualStrings("wealth", events.tasks()[0].kind());
     try std.testing.expectError(error.InvalidType, events.createTask(Io.failing, .{ .name = "empty", .type = "" }));
     const oversized: [type_length_max + 1]u8 = @splat('x');
     try std.testing.expectError(error.InvalidType, events.createTask(Io.failing, .{ .name = "oversized", .type = &oversized }));
     try std.testing.expectEqual(@as(u64, 1), events.tasks_count);
-    try std.testing.expectEqual(Type.work, Type.next("legacy"));
+    try std.testing.expectEqual(Type.wealth, Type.next("unknown"));
     try std.testing.expect(!events.cycleType("00000000-0000-0000-0000-000000000002".*));
 }
